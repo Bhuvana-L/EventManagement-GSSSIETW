@@ -252,7 +252,8 @@ const MENUS = {
       { id: 'teacher-overview',       label: 'My Dashboard',           icon: 'bi-grid-1x2' },
     ]},
     { label: 'VENUE & EVENTS',items: [
-      { id: 'teacher-venues',         label: 'Venue Availability',      icon: 'bi-building-check' },
+      { id: 'teacher-view-venues',    label: 'View All Venues',         icon: 'bi-building-check' },
+      { id: 'teacher-venues',         label: 'Venue Availability',      icon: 'bi-calendar-check' },
       { id: 'teacher-create-event',   label: 'Create New Event',        icon: 'bi-calendar-plus' },
       { id: 'teacher-events',         label: 'My Events',               icon: 'bi-collection' },
     ]},
@@ -375,6 +376,7 @@ function navigate(sectionId, btnEl = null) {
     'admin-students':       renderAdminStudents,
     'admin-issues':         renderAdminIssues,
     'teacher-overview':     renderTeacherOverview,
+    'teacher-view-venues':  renderTeacherViewVenues,
     'teacher-venues':       renderTeacherVenues,
     'teacher-create-event': renderTeacherCreateEvent,
     'teacher-events':       renderTeacherEvents,
@@ -616,74 +618,211 @@ async function toggleTeacherStatus(id, isActive) {
 async function renderAdminVenues(area) {
   try {
     const { venues } = await apiFetch('/api/admin/venues');
+
+    // Determine special venue types for highlighting
+    const isSpecial = (v) => {
+      const n = (v.name + ' ' + v.description).toLowerCase();
+      if (n.includes('auditorium'))   return { type: 'auditorium',   color: '#E53935', bg: '#FFEBEE', icon: 'bi-camera-video-fill' };
+      if (n.includes('seminar hall')) return { type: 'seminar hall', color: '#1565C0', bg: '#E3F2FD', icon: 'bi-people-fill' };
+      return null;
+    };
+
+    // Group by block → floor
+    const blocks = {};
+    const BLOCK_LABELS = { A:'Block A – GSSS', B:'Block B – GSSS', D:'Block D – Prof. B.S. Pandit Memorial Block', '':'Other / Standalone' };
+    const FLOOR_ORDER  = ['Ground Floor','1st Floor','2nd Floor','3rd Floor'];
+
+    venues.forEach(v => {
+      const b = v.block || '';
+      const f = v.floor || 'Other';
+      if (!blocks[b]) blocks[b] = {};
+      if (!blocks[b][f]) blocks[b][f] = [];
+      blocks[b][f].push(v);
+    });
+
+    // Collect all auditoriums & seminar halls for the top highlights
+    const highlights = venues.filter(v => isSpecial(v));
+
+    const blockKeys = Object.keys(blocks).sort();
+
+    const blockHTML = blockKeys.map((b, bi) => {
+      const floors = blocks[b];
+      const floorKeys = FLOOR_ORDER.filter(f => floors[f]).concat(
+        Object.keys(floors).filter(f => !FLOOR_ORDER.includes(f))
+      );
+      const totalInBlock = Object.values(floors).reduce((s, arr) => s + arr.length, 0);
+
+      const floorsHTML = floorKeys.map(f => {
+        const rooms = floors[f];
+        return `
+          <div class="mb-3">
+            <div class="d-flex align-items-center gap-2 mb-2">
+              <span class="badge bg-secondary" style="font-size:0.7rem;">${f}</span>
+              <span class="text-muted" style="font-size:0.73rem;">${rooms.length} room${rooms.length>1?'s':''}</span>
+            </div>
+            <div class="row g-2">
+              ${rooms.map(v => {
+                const sp = isSpecial(v);
+                const cardBg    = sp ? sp.bg       : '#FAFAFA';
+                const codColor  = sp ? sp.color    : 'var(--primary-dark)';
+                const border    = sp ? `2px solid ${sp.color}` : '1px solid #E8D5F5';
+                const badge     = sp ? `<span class="badge ms-1" style="background:${sp.color};font-size:0.6rem;"><i class="bi ${sp.icon} me-1"></i>${sp.type}</span>` : '';
+                return `
+                  <div class="col-md-6 col-xl-4">
+                    <div class="rounded-2 p-2" style="border:${border};background:${cardBg};">
+                      <div class="d-flex justify-content-between align-items-start">
+                        <div>
+                          <span class="fw-bold" style="font-size:0.88rem;color:${codColor};">${v.code}</span>
+                          ${badge}
+                          <span class="badge ms-1 ${v.isAvailable?'bg-success':'bg-danger'} bg-opacity-10"
+                                style="font-size:0.6rem;color:${v.isAvailable?'#2E7D32':'#B71C1C'};">
+                            ${v.isAvailable ? '● On' : '● Off'}
+                          </span>
+                        </div>
+                        <button class="btn btn-sm btn-link text-danger p-0" onclick="deleteVenue('${v._id}')" title="Delete">
+                          <i class="bi bi-trash" style="font-size:0.78rem;"></i>
+                        </button>
+                      </div>
+                      <div style="font-size:0.78rem;color:#546E7A;margin-top:3px;line-height:1.3;">
+                        ${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}
+                      </div>
+                      ${v.facilities.length ? `<div class="mt-1" style="font-size:0.68rem;color:#9E9E9E;">${v.facilities.slice(0,3).join(' · ')}</div>` : ''}
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }).join('');
+
+      return `
+        <div class="mb-3 border rounded-3 overflow-hidden" style="border-color:#E8D5F5!important;">
+          <div class="d-flex align-items-center justify-content-between px-3 py-2"
+               style="background:#EDE7F6;cursor:pointer;" onclick="toggleBlock('blk-${bi}')">
+            <div class="fw-bold" style="color:var(--primary-dark);font-size:0.92rem;">
+              <i class="bi bi-building me-2"></i>${BLOCK_LABELS[b] || ('Block ' + b)}
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <span class="badge" style="background:var(--primary);font-size:0.7rem;">${totalInBlock} rooms</span>
+              <i class="bi bi-chevron-down" id="blk-${bi}-icon" style="font-size:0.78rem;transition:transform 0.2s;"></i>
+            </div>
+          </div>
+          <div id="blk-${bi}" class="p-3" style="display:block;">${floorsHTML}</div>
+        </div>`;
+    }).join('');
+
     area.innerHTML = `
       <div class="panel-card">
-        <div class="d-flex justify-content-between align-items-center mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
           <div class="panel-card-title mb-0"><i class="bi bi-building"></i>Campus Venues (${venues.length})</div>
-          <button class="btn btn-primary btn-sm" onclick="showAddVenueModal()">
-            <i class="bi bi-plus-lg me-1"></i>Add Venue
-          </button>
+          <div class="d-flex gap-2 flex-wrap">
+            <button class="btn btn-outline-danger btn-sm" onclick="deleteOldVenues()">
+              <i class="bi bi-trash me-1"></i>Remove Old Venues
+            </button>
+            <button class="btn btn-outline-secondary btn-sm" onclick="seedVenues()">
+              <i class="bi bi-database-add me-1"></i>Load All Rooms
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="showAddVenueModal()">
+              <i class="bi bi-plus-lg me-1"></i>Add Room
+            </button>
+          </div>
         </div>
-        <div class="row g-3">
-          ${venues.length ? venues.map(v => `
-            <div class="col-md-6 col-xl-4">
-              <div class="venue-card">
-                <div class="venue-card-header">
-                  <span class="venue-code-badge">${v.code}</span>
-                  <span class="badge ${v.isAvailable ? 'bg-success' : 'bg-danger'} bg-opacity-15"
-                    style="color:${v.isAvailable ? '#2E7D32' : '#B71C1C'}">
-                    ${v.isAvailable ? '● Available' : '● Unavailable'}
-                  </span>
-                </div>
-                <h6 class="fw-700 mt-2 mb-1" style="color:var(--primary-dark);">${v.name}</h6>
-                <div class="text-muted mb-2" style="font-size:0.8rem;">
-                  <i class="bi bi-geo-alt me-1"></i>${v.location}
-                  &nbsp;|&nbsp;
-                  <i class="bi bi-people me-1"></i>Capacity: ${v.capacity}
-                </div>
-                <div class="mb-3 d-flex flex-wrap gap-1">
-                  ${v.facilities.map(f => `<span class="badge bg-light text-dark border" style="font-size:0.7rem;">${f}</span>`).join('')}
-                </div>
-                ${v.requiresApproval ? `<div class="mb-2"><span class="badge bg-warning text-dark"><i class="bi bi-shield-check me-1"></i>Requires Admin Approval</span></div>` : ''}
-                <button class="btn btn-outline-danger btn-sm w-100 mt-auto" onclick="deleteVenue('${v._id}')">
-                  <i class="bi bi-trash me-1"></i>Delete Venue
-                </button>
-              </div>
-            </div>
-          `).join('') : `<div class="col-12">${emptyState('bi-building', 'No venues added yet.')}</div>`}
-        </div>
-      </div>
-    `;
+
+        ${highlights.length ? `
+        <div class="mb-3 p-3 rounded-3" style="background:#FFF8E1;border:1.5px solid #FFD54F;">
+          <div class="fw-bold mb-2" style="font-size:0.85rem;color:#E65100;">
+            <i class="bi bi-star-fill me-2" style="color:#FFA000;"></i>Key Venues — Auditoriums &amp; Seminar Halls
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            ${highlights.map(v => {
+              const sp = isSpecial(v);
+              return `<span class="badge px-3 py-2" style="background:${sp.bg};color:${sp.color};border:1.5px solid ${sp.color};font-size:0.8rem;font-weight:600;">
+                <i class="bi ${sp.icon} me-1"></i>${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}
+                <span class="ms-1" style="font-weight:400;font-size:0.72rem;">${v.block ? '(Block '+v.block+', '+v.floor+')' : ''}</span>
+              </span>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+
+        ${venues.length ? blockHTML : `
+          <div class="text-center py-4">
+            ${emptyState('bi-building', 'No venues yet.')}
+            <button class="btn btn-primary mt-2" onclick="seedVenues()">
+              <i class="bi bi-database-add me-1"></i>Load All GSSSIETW Rooms
+            </button>
+          </div>`}
+      </div>`;
   } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
 }
 
+function toggleBlock(id) {
+  const el   = document.getElementById(id);
+  const icon = document.getElementById(id + '-icon');
+  if (!el) return;
+  const open = el.style.display !== 'none';
+  el.style.display = open ? 'none' : 'block';
+  if (icon) icon.style.transform = open ? 'rotate(-90deg)' : 'rotate(0deg)';
+}
+
+async function seedVenues() {
+  if (!confirm('This will load all Block A, B and D rooms into the venue list. Already-existing rooms will be skipped. Continue?')) return;
+  try {
+    const r = await apiFetch('/api/admin/venues/seed', { method: 'POST' });
+    showToast(r.message, 'success');
+    renderAdminVenues(document.getElementById('mainContentArea'));
+  } catch (err) { showToast(err.message, 'danger'); }
+}
+
+async function deleteOldVenues() {
+  if (!confirm('This will permanently delete all venues that do NOT belong to Block A, B, or D (old manually-added venues). Continue?')) return;
+  try {
+    const r = await apiFetch('/api/admin/venues/delete-old', { method: 'DELETE' });
+    showToast(r.message, 'success');
+    renderAdminVenues(document.getElementById('mainContentArea'));
+  } catch (err) { showToast(err.message, 'danger'); }
+}
+
 function showAddVenueModal() {
-  openModal('Add New Campus Venue', `
+  openModal('Add New Venue / Room', `
     <form id="addVenueForm">
       <div class="row g-3">
-        <div class="col-md-8">
-          <label class="form-label">Venue Name</label>
-          <input class="form-control" name="name" placeholder="e.g. Main Auditorium" required />
+        <div class="col-md-4">
+          <label class="form-label">Block</label>
+          <select class="form-select" name="block">
+            <option value="">Other / Not in a block</option>
+            <option value="A">Block A</option>
+            <option value="B">Block B</option>
+            <option value="D">Block D</option>
+          </select>
         </div>
         <div class="col-md-4">
-          <label class="form-label">Venue Code</label>
-          <input class="form-control text-uppercase" name="code" placeholder="AUD-02" required />
-        </div>
-        <div class="col-md-8">
-          <label class="form-label">Location / Block</label>
-          <input class="form-control" name="location" placeholder="e.g. Main Block, Ground Floor" required />
+          <label class="form-label">Floor</label>
+          <select class="form-select" name="floor">
+            <option value="">—</option>
+            <option>Ground Floor</option>
+            <option>1st Floor</option>
+            <option>2nd Floor</option>
+            <option>3rd Floor</option>
+          </select>
         </div>
         <div class="col-md-4">
-          <label class="form-label">Seating Capacity</label>
-          <input type="number" class="form-control" name="capacity" min="1" required />
+          <label class="form-label">Room Code</label>
+          <input class="form-control text-uppercase" name="code" placeholder="e.g. A-203" required />
         </div>
-        <div class="col-12">
+        <div class="col-md-8">
+          <label class="form-label">Room / Venue Name</label>
+          <input class="form-control" name="name" placeholder="e.g. A-203 – CSE Class Room" required />
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Capacity</label>
+          <input type="number" class="form-control" name="capacity" min="1" value="60" required />
+        </div>
+        <div class="col-md-8">
+          <label class="form-label">Location / Full Address</label>
+          <input class="form-control" name="location" placeholder="e.g. Block A, 2nd Floor" required />
+        </div>
+        <div class="col-md-4">
           <label class="form-label">Facilities <span class="text-muted fw-normal">(comma-separated)</span></label>
-          <input class="form-control" name="facilities" placeholder="Projector, AC, Sound System, Wi-Fi, Whiteboard" />
-        </div>
-        <div class="col-12">
-          <label class="form-label">Description <span class="text-muted fw-normal">(optional)</span></label>
-          <input class="form-control" name="description" placeholder="Brief venue description..." />
+          <input class="form-control" name="facilities" placeholder="Projector, AC, Lab" />
         </div>
         <div class="col-12">
           <div class="form-check">
@@ -699,7 +838,7 @@ function showAddVenueModal() {
   `);
   document.getElementById('addVenueForm').onsubmit = async (e) => {
     e.preventDefault();
-    const fd = new FormData(e.target);
+    const fd   = new FormData(e.target);
     const body = Object.fromEntries(fd);
     body.requiresApproval = fd.get('requiresApproval') === 'on';
     try {
@@ -936,6 +1075,189 @@ async function renderTeacherOverview(area) {
       </div>
     `;
   } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
+}
+
+// ---- TEACHER: VIEW ALL VENUES (Block / Floor accordion) ----
+async function renderTeacherViewVenues(area) {
+  area.innerHTML = loadingHTML();
+  try {
+    const { venues } = await apiFetch('/api/teacher/venues');
+
+    const isSpecial = (v) => {
+      const n = (v.name + ' ' + (v.description || '')).toLowerCase();
+      if (n.includes('auditorium'))   return { type:'Auditorium',   color:'#E53935', bg:'#FFEBEE', icon:'bi-camera-video-fill' };
+      if (n.includes('seminar hall')) return { type:'Seminar Hall', color:'#1565C0', bg:'#E3F2FD', icon:'bi-people-fill' };
+      return null;
+    };
+
+    const BLOCK_LABELS = { A:'Block A', B:'Block B', D:'Block D (B.S. Pandit Memorial)', '':'Other' };
+    const FLOOR_ORDER  = ['Ground Floor','1st Floor','2nd Floor','3rd Floor'];
+
+    const blocks = {};
+    venues.forEach(v => {
+      const b = v.block || '';
+      const f = v.floor || 'Other';
+      if (!blocks[b]) blocks[b] = {};
+      if (!blocks[b][f]) blocks[b][f] = [];
+      blocks[b][f].push(v);
+    });
+
+    const highlights = venues.filter(v => isSpecial(v));
+
+    const blockKeys = Object.keys(blocks).sort();
+    const blockHTML = blockKeys.map((b, bi) => {
+      const floors = blocks[b];
+      const floorKeys = FLOOR_ORDER.filter(f => floors[f]).concat(
+        Object.keys(floors).filter(f => !FLOOR_ORDER.includes(f))
+      );
+      const total = Object.values(floors).reduce((s, a) => s + a.length, 0);
+
+      const floorsHTML = floorKeys.map(f => {
+        const rooms = floors[f];
+        return `
+          <div class="mb-3">
+            <div class="d-flex align-items-center gap-2 mb-2">
+              <span class="badge bg-secondary" style="font-size:0.7rem;">${f}</span>
+              <span class="text-muted" style="font-size:0.72rem;">${rooms.length} room${rooms.length>1?'s':''}</span>
+            </div>
+            <div class="row g-2">
+              ${rooms.map(v => {
+                const sp = isSpecial(v);
+                const cardBg   = sp ? sp.bg    : '#FAFAFA';
+                const border   = sp ? `2px solid ${sp.color}` : '1px solid #E8D5F5';
+                const badge    = sp ? `<span class="badge ms-1" style="background:${sp.color};font-size:0.6rem;"><i class="bi ${sp.icon} me-1"></i>${sp.type}</span>` : '';
+                const avail    = v.isAvailable;
+                return `
+                  <div class="col-md-6 col-xl-4">
+                    <div class="rounded-2 p-2 h-100 d-flex flex-column" style="border:${border};background:${cardBg};">
+                      <div class="d-flex justify-content-between align-items-start mb-1">
+                        <div>
+                          <span class="fw-bold" style="font-size:0.88rem;color:${sp ? sp.color : 'var(--primary-dark)'};">${v.code}</span>
+                          ${badge}
+                        </div>
+                        <span class="badge ${avail?'bg-success':'bg-danger'} bg-opacity-15"
+                              style="font-size:0.6rem;color:${avail?'#2E7D32':'#B71C1C'};">
+                          ${avail ? '● Available' : '● Unavailable'}
+                        </span>
+                      </div>
+                      <div style="font-size:0.78rem;color:#37474F;line-height:1.3;flex:1;">
+                        ${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}
+                      </div>
+                      ${v.facilities && v.facilities.length ? `<div style="font-size:0.68rem;color:#9E9E9E;margin-top:3px;">${v.facilities.slice(0,3).join(' · ')}</div>` : ''}
+                      <button class="btn btn-sm btn-primary mt-2 w-100 fw-semibold"
+                              style="font-size:0.78rem;"
+                              onclick="openVenueBookingFromView('${v._id}','${v.name.replace(/'/g,'').replace(/"/g,'')}')">
+                        <i class="bi bi-calendar-plus me-1"></i>Book this Room
+                      </button>
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }).join('');
+
+      return `
+        <div class="mb-3 border rounded-3 overflow-hidden" style="border-color:#E8D5F5!important;">
+          <div class="d-flex align-items-center justify-content-between px-3 py-2"
+               style="background:#EDE7F6;cursor:pointer;" onclick="toggleBlock('tv-blk-${bi}')">
+            <div class="fw-bold" style="color:var(--primary-dark);font-size:0.92rem;">
+              <i class="bi bi-building me-2"></i>${BLOCK_LABELS[b] || ('Block ' + b)}
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <span class="badge" style="background:var(--primary);font-size:0.7rem;">${total} rooms</span>
+              <i class="bi bi-chevron-down" id="tv-blk-${bi}-icon" style="font-size:0.78rem;transition:transform 0.2s;"></i>
+            </div>
+          </div>
+          <div id="tv-blk-${bi}" class="p-3" style="display:block;">${floorsHTML}</div>
+        </div>`;
+    }).join('');
+
+    area.innerHTML = `
+      <div class="panel-card">
+        <div class="panel-card-title"><i class="bi bi-building-check"></i>All Campus Venues</div>
+
+        ${highlights.length ? `
+        <div class="mb-3 p-3 rounded-3" style="background:#FFF8E1;border:1.5px solid #FFD54F;">
+          <div class="fw-bold mb-2" style="font-size:0.85rem;color:#E65100;">
+            <i class="bi bi-star-fill me-2" style="color:#FFA000;"></i>Key Venues — Auditoriums &amp; Seminar Halls
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            ${highlights.map(v => {
+              const sp = isSpecial(v);
+              return `
+                <div class="d-flex align-items-center gap-2 px-3 py-2 rounded-2"
+                     style="background:${sp.bg};border:1.5px solid ${sp.color};cursor:pointer;"
+                     onclick="openVenueBookingFromView('${v._id}','${v.name.replace(/'/g,'').replace(/"/g,'')}')">
+                  <i class="bi ${sp.icon}" style="color:${sp.color};font-size:1rem;"></i>
+                  <div>
+                    <div class="fw-bold" style="color:${sp.color};font-size:0.82rem;">${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}</div>
+                    <div style="font-size:0.68rem;color:#546E7A;">${v.block ? 'Block '+v.block+', '+v.floor : v.location}</div>
+                  </div>
+                  <i class="bi bi-calendar-plus ms-1" style="color:${sp.color};font-size:0.85rem;"></i>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+
+        ${blockHTML}
+      </div>`;
+
+  } catch(err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
+}
+
+function openVenueBookingFromView(venueId, venueName) {
+  // Switch to the Venue Availability / Booking tab and pre-fill
+  navigate('teacher-venues', document.querySelector('[data-section=teacher-venues]'));
+  // After render, pre-select the venue if it's in the create event form
+  setTimeout(() => {
+    // Show a quick booking modal
+    openModal(`Book Venue – ${venueName}`, `
+      <form id="quickBookForm">
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Venue</label>
+          <input class="form-control bg-light" value="${venueName}" disabled />
+        </div>
+        <div class="row g-3">
+          <div class="col-md-4">
+            <label class="form-label">Date</label>
+            <input type="date" class="form-control" id="qbDate" required />
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Start Time</label>
+            <input type="time" class="form-control" id="qbStart" value="09:00" required />
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">End Time</label>
+            <input type="time" class="form-control" id="qbEnd" value="17:00" required />
+          </div>
+          <div class="col-12">
+            <label class="form-label">Purpose</label>
+            <input class="form-control" id="qbPurpose" placeholder="e.g. Workshop, Guest Lecture" required />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary mt-3 w-100 fw-semibold">
+          <i class="bi bi-calendar-check me-1"></i>Request Booking
+        </button>
+      </form>
+    `);
+    document.getElementById('quickBookForm').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await apiFetch('/api/teacher/bookings', {
+          method: 'POST',
+          body: JSON.stringify({
+            venueId:     venueId,
+            bookingDate: document.getElementById('qbDate').value,
+            startTime:   document.getElementById('qbStart').value,
+            endTime:     document.getElementById('qbEnd').value,
+            purpose:     document.getElementById('qbPurpose').value
+          })
+        });
+        modalInstance.hide();
+        showToast('Booking request submitted successfully!', 'success');
+      } catch (err) { showToast(err.message, 'danger'); }
+    };
+  }, 100);
 }
 
 async function renderTeacherVenues(area) {

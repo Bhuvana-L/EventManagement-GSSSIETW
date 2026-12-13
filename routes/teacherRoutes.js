@@ -49,7 +49,7 @@ router.get('/overview', async (req, res) => {
 
 // ================= VENUE BOOKING & REAL-TIME AVAILABILITY =================
 router.get('/venues', async (req, res) => {
-  const venues = await Venue.find({ isAvailable: true }).sort({ name: 1 });
+  const venues = await Venue.find({ isAvailable: true }).sort({ block: 1, floor: 1, code: 1 });
   res.json({ success: true, venues });
 });
 
