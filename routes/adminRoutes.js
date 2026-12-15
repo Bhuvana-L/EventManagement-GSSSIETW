@@ -1,5 +1,6 @@
 ﻿const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const crypto = require('crypto');
 const { protect, authorize } = require('../middleware/auth');
 const Teacher = require('../models/Teacher');
@@ -13,6 +14,43 @@ const Feedback = require('../models/Feedback');
 const Issue = require('../models/Issue');
 const { sendEmail } = require('../utils/emailService');
 const { createNotification } = require('../utils/notify');
+const { generateAdminFeedbackReportPDF, generateAdminEventReportPDF } = require('../utils/docGenerators');
+
+router.get('/reports/feedback', protect, authorize('teacher'), async (req, res) => {
+  try {
+    const report = await buildAdminFeedbackReport(req.query);
+    res.json({ success: true, ...report });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/reports/feedback/pdf', protect, authorize('teacher'), async (req, res) => {
+  try {
+    const report = await buildAdminFeedbackReport(req.query);
+    generateAdminFeedbackReportPDF(report, res);
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/reports/events', protect, authorize('teacher'), async (req, res) => {
+  try {
+    const report = await buildAdminEventReport(req.query);
+    res.json({ success: true, ...report });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+});
+
+router.get('/reports/events/pdf', protect, authorize('teacher'), async (req, res) => {
+  try {
+    const report = await buildAdminEventReport(req.query);
+    generateAdminEventReportPDF(report, res);
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+});
 
 router.use(protect, authorize('admin'));
 
@@ -412,6 +450,206 @@ router.get('/events', async (req, res) => {
     res.status(500).json({ success: false, message: err.message });
   }
 });
+
+// ================= ADMIN FEEDBACK REPORT =================
+const FEEDBACK_RATING_FIELDS = [
+  ['overallRating', 'Overall'],
+  ['organizationRating', 'Organization'],
+  ['contentQuality', 'Content'],
+  ['speakerRating', 'Speaker'],
+  ['venueRating', 'Venue']
+];
+
+const buildAdminFeedbackReport = async (filters) => {
+  const { eventId, fromDate, toDate } = filters;
+  const isValidDate = value => {
+    if (!value) return true;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+
+  if (eventId && !mongoose.isValidObjectId(eventId)) {
+    const error = new Error('Invalid event filter');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!isValidDate(fromDate) || !isValidDate(toDate) || (fromDate && toDate && fromDate > toDate)) {
+    const error = new Error('Provide a valid date range');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const query = {};
+  if (eventId) query.event = eventId;
+  if (fromDate || toDate) {
+    query.createdAt = {};
+    if (fromDate) query.createdAt.$gte = new Date(`${fromDate}T00:00:00.000Z`);
+    if (toDate) query.createdAt.$lte = new Date(`${toDate}T23:59:59.999Z`);
+  }
+
+  const [events, feedbacks] = await Promise.all([
+    Event.find().select('title eventDate department').sort({ eventDate: -1 }),
+    Feedback.find(query)
+      .populate('event', 'title eventDate department')
+      .populate('student', 'fullName usn department semester')
+      .sort({ createdAt: -1 })
+  ]);
+
+  const averages = {};
+  const ratingDistribution = {};
+  FEEDBACK_RATING_FIELDS.forEach(([field]) => {
+    const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    let total = 0;
+    let count = 0;
+    feedbacks.forEach(feedback => {
+      const rating = Number(feedback[field]);
+      if (rating >= 1 && rating <= 5) {
+        distribution[rating]++;
+        total += rating;
+        count++;
+      }
+    });
+    averages[field] = count ? Number((total / count).toFixed(2)) : 0;
+    ratingDistribution[field] = distribution;
+  });
+
+  const eventCounts = new Map();
+  const dateCounts = new Map();
+  feedbacks.forEach(feedback => {
+    if (feedback.event) {
+      const id = String(feedback.event._id);
+      const current = eventCounts.get(id) || { eventId: id, title: feedback.event.title, count: 0 };
+      current.count++;
+      eventCounts.set(id, current);
+    }
+    const date = new Date(feedback.createdAt).toISOString().slice(0, 10);
+    dateCounts.set(date, (dateCounts.get(date) || 0) + 1);
+  });
+
+  return {
+    events,
+    feedbacks,
+    filters: { eventId: eventId || '', fromDate: fromDate || '', toDate: toDate || '' },
+    summary: {
+      totalResponses: feedbacks.length,
+      eventCount: eventCounts.size,
+      overallAverage: averages.overallRating,
+      averages
+    },
+    ratingDistribution,
+    eventResponseCounts: [...eventCounts.values()].sort((a, b) => b.count - a.count),
+    responsesByDate: [...dateCounts.entries()]
+      .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+      .map(([date, count]) => ({ date, count }))
+  };
+};
+
+// ================= ADMIN EVENT REPORT =================
+const buildAdminEventReport = async (filters) => {
+  const { department, fromDate, toDate } = filters;
+  const isValidDate = value => {
+    if (!value) return true;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+
+  if (!isValidDate(fromDate) || !isValidDate(toDate) || (fromDate && toDate && fromDate > toDate)) {
+    const error = new Error('Provide a valid date range');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const query = {};
+  if (department) query.department = department;
+  if (fromDate || toDate) {
+    query.eventDate = {};
+    if (fromDate) query.eventDate.$gte = fromDate;
+    if (toDate) query.eventDate.$lte = toDate;
+  }
+
+  const [events, departments] = await Promise.all([
+    Event.find(query)
+      .select('title description category department eventDate venue createdBy organizerName facultyCoordinator status')
+      .populate('venue', 'name location')
+      .populate('createdBy', 'name department')
+      .sort({ eventDate: -1 }),
+    Event.distinct('department')
+  ]);
+  const eventIds = events.map(event => event._id);
+  const [registrationGroups, attendanceGroups] = eventIds.length ? await Promise.all([
+    Registration.aggregate([
+      { $match: { event: { $in: eventIds } } },
+      { $group: { _id: '$event', count: { $sum: 1 } } }
+    ]),
+    Attendance.aggregate([
+      { $match: { event: { $in: eventIds } } },
+      { $group: { _id: { event: '$event', status: '$status' }, count: { $sum: 1 } } }
+    ])
+  ]) : [[], []];
+
+  const registrationsByEvent = new Map(registrationGroups.map(group => [String(group._id), group.count]));
+  const attendanceByEvent = new Map();
+  attendanceGroups.forEach(group => {
+    const eventId = String(group._id.event);
+    const stats = attendanceByEvent.get(eventId) || { presentCount: 0, absentCount: 0 };
+    if (group._id.status === 'Present') stats.presentCount = group.count;
+    if (group._id.status === 'Absent') stats.absentCount = group.count;
+    attendanceByEvent.set(eventId, stats);
+  });
+
+  const eventReports = events.map(event => {
+    const id = String(event._id);
+    const registrationCount = registrationsByEvent.get(id) || 0;
+    const attendance = attendanceByEvent.get(id) || { presentCount: 0, absentCount: 0 };
+    const attendanceRecordCount = attendance.presentCount + attendance.absentCount;
+    return {
+      ...event.toObject(),
+      stats: {
+        registrationCount,
+        presentCount: attendance.presentCount,
+        absentCount: attendance.absentCount,
+        attendanceRecordCount,
+        attendanceRate: attendanceRecordCount
+          ? Number((attendance.presentCount / attendanceRecordCount * 100).toFixed(1))
+          : 0
+      }
+    };
+  });
+
+  const departmentStats = new Map();
+  eventReports.forEach(event => {
+    const name = event.department || 'Unspecified';
+    const stats = departmentStats.get(name) || { department: name, eventCount: 0, registrationCount: 0, presentCount: 0 };
+    stats.eventCount++;
+    stats.registrationCount += event.stats.registrationCount;
+    stats.presentCount += event.stats.presentCount;
+    departmentStats.set(name, stats);
+  });
+
+  const totals = eventReports.reduce((result, event) => {
+    result.registrationCount += event.stats.registrationCount;
+    result.presentCount += event.stats.presentCount;
+    result.absentCount += event.stats.absentCount;
+    result.attendanceRecordCount += event.stats.attendanceRecordCount;
+    return result;
+  }, { registrationCount: 0, presentCount: 0, absentCount: 0, attendanceRecordCount: 0 });
+
+  return {
+    events: eventReports,
+    departments: departments.filter(Boolean).sort(),
+    filters: { department: department || '', fromDate: fromDate || '', toDate: toDate || '' },
+    summary: {
+      totalEvents: eventReports.length,
+      ...totals,
+      attendanceRate: totals.attendanceRecordCount
+        ? Number((totals.presentCount / totals.attendanceRecordCount * 100).toFixed(1))
+        : 0
+    },
+    departmentStats: [...departmentStats.values()].sort((a, b) => b.eventCount - a.eventCount)
+  };
+};
 
 // ================= STUDENT MANAGEMENT =================
 router.get('/students', async (req, res) => {

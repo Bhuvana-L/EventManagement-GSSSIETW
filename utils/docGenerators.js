@@ -607,10 +607,192 @@ const generateFeedbackReportPDF = (event, feedbacks, summary, res) => {
 
   doc.end();
 };
+
+const generateAdminFeedbackReportPDF = (report, res) => {
+   const doc = new PDFDocument({ size: 'A4', margin: 0 });
+   res.setHeader('Content-Type', 'application/pdf');
+   res.setHeader('Content-Disposition', 'attachment; filename="GSSSIETW-Teacher-Feedback-Report.pdf"');
+   doc.pipe(res);
+
+   const W = 595.28;
+   const LM = 50;
+   drawOfficialLetterhead(doc);
+
+   let curY = 182;
+   doc.fillColor('#212121').fontSize(14).font('Helvetica-Bold')
+       .text('TEACHER FEEDBACK REPORT', 0, curY, { width: W, align: 'center' });
+   curY = doc.y + 10;
+
+   const selectedEvent = report.events.find(event => String(event._id) === report.filters.eventId);
+   const filterLabel = [
+      `Event: ${cleanText(selectedEvent?.title || 'All events')}`,
+      report.filters.fromDate ? `From: ${report.filters.fromDate}` : '',
+      report.filters.toDate ? `To: ${report.filters.toDate}` : ''
+   ].filter(Boolean).join('  |  ');
+   doc.fillColor('#424242').fontSize(9).font('Helvetica')
+       .text(filterLabel, LM, curY, { width: W - LM * 2, align: 'center' });
+   curY = doc.y + 10;
+
+   doc.fillColor('#212121').fontSize(10).font('Helvetica-Bold')
+       .text(`Responses: ${report.summary.totalResponses}   |   Events represented: ${report.summary.eventCount}`, LM, curY);
+   curY = doc.y + 7;
+   const ratingFields = [
+      ['Overall', 'overallRating'], ['Organization', 'organizationRating'], ['Content', 'contentQuality'],
+      ['Speaker', 'speakerRating'], ['Venue', 'venueRating']
+   ];
+   const ratingWidth = (W - LM * 2) / ratingFields.length;
+   ratingFields.forEach(([label, field], index) => {
+      const x = LM + index * ratingWidth;
+      doc.fillColor('#C62828').fontSize(8).font('Helvetica-Bold')
+          .text(label, x, curY, { width: ratingWidth, align: 'center' });
+      doc.fillColor('#212121').fontSize(11).font('Helvetica-Bold')
+          .text(String(report.summary.averages[field]), x, curY + 12, { width: ratingWidth, align: 'center' });
+   });
+   curY += 34;
+
+   const widths = [75, 50, 68, 45, 22, 22, 22, 22, 22, 147];
+   const headings = ['Event', 'Submitted', 'Student', 'USN', 'Ovr', 'Org', 'Cnt', 'Spk', 'Vnu', 'Comments'];
+   const tableWidth = widths.reduce((sum, width) => sum + width, 0);
+   const drawTableHeader = () => {
+      doc.rect(LM, curY, tableWidth, 18).fill('#EEEEEE');
+      let x = LM;
+      headings.forEach((heading, index) => {
+         doc.fillColor('#212121').fontSize(7).font('Helvetica-Bold')
+             .text(heading, x + 2, curY + 5, { width: widths[index] - 4, lineBreak: false, ellipsis: true });
+         x += widths[index];
+      });
+      curY += 18;
+   };
+   drawTableHeader();
+
+   report.feedbacks.forEach((feedback, index) => {
+      if (curY > 750) {
+         doc.addPage();
+         curY = 42;
+         drawTableHeader();
+      }
+      const comments = [feedback.comments, feedback.suggestions].filter(Boolean).join(' | ');
+      const values = [
+         cleanText(feedback.event?.title || '-'),
+         feedback.createdAt ? new Date(feedback.createdAt).toISOString().slice(0, 10) : '-',
+         cleanText(feedback.student?.fullName || '-'),
+         cleanText(feedback.student?.usn || '-'),
+         String(feedback.overallRating ?? '-'),
+         String(feedback.organizationRating ?? '-'),
+         String(feedback.contentQuality ?? '-'),
+         String(feedback.speakerRating ?? '-'),
+         String(feedback.venueRating ?? '-'),
+         cleanText(comments || '-')
+      ];
+      if (index % 2 === 0) doc.rect(LM, curY, tableWidth, 24).fill('#FAFAFA');
+      let x = LM;
+      values.forEach((value, cellIndex) => {
+         doc.fillColor('#212121').fontSize(6.5).font('Helvetica')
+             .text(value, x + 2, curY + 7, { width: widths[cellIndex] - 4, lineBreak: false, ellipsis: true });
+         x += widths[cellIndex];
+      });
+      doc.moveTo(LM, curY + 24).lineTo(LM + tableWidth, curY + 24)
+          .lineWidth(0.3).strokeColor('#E0E0E0').stroke();
+      curY += 24;
+   });
+
+   if (!report.feedbacks.length) {
+      doc.fillColor('#616161').fontSize(9).font('Helvetica')
+          .text('No feedback responses match the selected filters.', LM, curY + 8, { width: tableWidth, align: 'center' });
+   }
+   doc.end();
+};
+
+const generateAdminEventReportPDF = (report, res) => {
+   const doc = new PDFDocument({ size: 'A4', margin: 0 });
+   res.setHeader('Content-Type', 'application/pdf');
+   res.setHeader('Content-Disposition', 'attachment; filename="GSSSIETW-Teacher-Event-Report.pdf"');
+   doc.pipe(res);
+
+   const W = 595.28;
+   const LM = 50;
+   const contentWidth = W - LM * 2;
+   drawOfficialLetterhead(doc);
+
+   let curY = 182;
+   doc.fillColor('#212121').fontSize(14).font('Helvetica-Bold')
+       .text('EVENT REPORT', 0, curY, { width: W, align: 'center' });
+   curY = doc.y + 10;
+
+   const filterLabel = [
+      `Department: ${cleanText(report.filters.department || 'All departments')}`,
+      report.filters.fromDate ? `From: ${report.filters.fromDate}` : '',
+      report.filters.toDate ? `To: ${report.filters.toDate}` : ''
+   ].filter(Boolean).join('  |  ');
+   doc.fillColor('#424242').fontSize(9).font('Helvetica')
+       .text(filterLabel, LM, curY, { width: contentWidth, align: 'center' });
+   curY = doc.y + 10;
+   doc.fillColor('#212121').fontSize(9).font('Helvetica-Bold')
+       .text(`Events: ${report.summary.totalEvents}   |   Registrations: ${report.summary.registrationCount}   |   Present: ${report.summary.presentCount}   |   Absent: ${report.summary.absentCount}   |   Attendance among marked: ${report.summary.attendanceRate}%`, LM, curY, { width: contentWidth });
+   curY = doc.y + 14;
+
+   report.events.forEach(event => {
+      const title = cleanText(event.title || 'Untitled event');
+      const description = cleanText(event.description || 'No event description recorded.');
+      const venue = event.venue ? `${event.venue.name || ''}${event.venue.location ? `, ${event.venue.location}` : ''}` : 'Not recorded';
+      const organizer = event.organizerName || event.createdBy?.name || 'Not recorded';
+      const metadata = [
+         `Date: ${event.eventDate || 'Not recorded'}    Department: ${event.department || 'Not specified'}`,
+         `Venue: ${venue}`,
+         `Organizer: ${organizer}    Faculty Coordinator: ${event.facultyCoordinator || 'Not recorded'}`,
+         `Status: ${event.status || 'Not recorded'}    Category: ${event.category || 'Not recorded'}`
+      ];
+      const blockHeight = 24 + metadata.length * 13 + 142;
+      if (curY + blockHeight > 760) {
+         doc.addPage();
+         curY = 42;
+      }
+
+      doc.fillColor('#C62828').fontSize(11).font('Helvetica-Bold')
+          .text(title, LM, curY, { width: contentWidth });
+      curY = doc.y + 4;
+      metadata.forEach(line => {
+         doc.fillColor('#212121').fontSize(8.5).font('Helvetica')
+             .text(cleanText(line), LM, curY, { width: contentWidth });
+         curY = doc.y + 2;
+      });
+      doc.fillColor('#212121').fontSize(8.5).font('Helvetica-Bold').text('Event Description', LM, curY + 2);
+      curY = doc.y + 2;
+      doc.font('Helvetica').text(description, LM, curY, { width: contentWidth - 8, height: 90, ellipsis: true, lineGap: 2 });
+      curY = doc.y + 4;
+
+      doc.rect(LM, curY, contentWidth, 32).fillAndStroke('#F5F5F5', '#E0E0E0');
+      const statLabels = [
+         ['Registrations', event.stats.registrationCount], ['Present', event.stats.presentCount],
+         ['Absent', event.stats.absentCount], ['Attendance marked', event.stats.attendanceRecordCount],
+         ['Attendance rate', `${event.stats.attendanceRate}%`]
+      ];
+      const statWidth = contentWidth / statLabels.length;
+      statLabels.forEach(([label, value], index) => {
+         const x = LM + index * statWidth;
+         doc.fillColor('#616161').fontSize(7).font('Helvetica')
+             .text(label, x + 2, curY + 5, { width: statWidth - 4, align: 'center' });
+         doc.fillColor('#212121').fontSize(9).font('Helvetica-Bold')
+             .text(String(value), x + 2, curY + 16, { width: statWidth - 4, align: 'center' });
+      });
+      curY += 42;
+      doc.moveTo(LM, curY).lineTo(W - LM, curY).lineWidth(0.5).strokeColor('#BDBDBD').stroke();
+      curY += 12;
+   });
+
+   if (!report.events.length) {
+      doc.fillColor('#616161').fontSize(9).font('Helvetica')
+          .text('No events match the selected filters.', LM, curY + 8, { width: contentWidth, align: 'center' });
+   }
+   doc.end();
+};
+
 module.exports = {
   generateEventPosterPDF,
   generateEventRulesPDF,
   generateEventRulesDOCX,
   generateCertificatePDF,
-  generateFeedbackReportPDF
+  generateFeedbackReportPDF,
+  generateAdminFeedbackReportPDF,
+  generateAdminEventReportPDF
 };

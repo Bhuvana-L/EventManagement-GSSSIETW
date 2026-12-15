@@ -257,6 +257,10 @@ const MENUS = {
       { id: 'teacher-create-event',   label: 'Create New Event',        icon: 'bi-calendar-plus' },
       { id: 'teacher-events',         label: 'My Events',               icon: 'bi-collection' },
     ]},
+    { label: 'REPORTS',       items: [
+      { id: 'teacher-feedback-report', label: 'Feedback Report', icon: 'bi-chat-square-text' },
+      { id: 'teacher-event-report', label: 'Event Report', icon: 'bi-file-earmark-bar-graph' },
+    ]},
     { label: 'PARTICIPANTS',  items: [
       { id: 'teacher-participants',   label: 'Shortlist & Attendance',  icon: 'bi-person-check' },
       { id: 'teacher-feedback',       label: 'Feedback Reports',        icon: 'bi-bar-chart-line' },
@@ -358,6 +362,11 @@ async function markNotificationsRead() {
 }
 
 function navigate(sectionId, btnEl = null) {
+  if (['teacher-feedback-report', 'teacher-event-report'].includes(sectionId) && currentRole !== 'teacher') {
+    document.getElementById('mainContentArea').innerHTML = '<div class="alert alert-danger">You are not authorized to view this report.</div>';
+    return;
+  }
+
   if (btnEl) {
     document.querySelectorAll('.nav-item-btn').forEach(b => b.classList.remove('active'));
     btnEl.classList.add('active');
@@ -380,6 +389,8 @@ function navigate(sectionId, btnEl = null) {
     'teacher-venues':       renderTeacherVenues,
     'teacher-create-event': renderTeacherCreateEvent,
     'teacher-events':       renderTeacherEvents,
+    'teacher-feedback-report': renderAdminFeedbackReport,
+    'teacher-event-report': renderAdminEventReport,
     'teacher-participants': renderTeacherParticipants,
     'teacher-feedback':     renderTeacherFeedback,
     'teacher-student-lookup': renderTeacherStudentLookup,
@@ -931,6 +942,373 @@ async function renderAdminEvents(area) {
       </div>
     `;
   } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
+}
+
+let adminFeedbackCharts = [];
+let latestAdminFeedbackRows = [];
+
+function escapeReportHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character]);
+}
+
+function adminFeedbackFilterQuery() {
+  const params = new URLSearchParams();
+  const eventId = document.getElementById('adminFeedbackEvent')?.value;
+  const fromDate = document.getElementById('adminFeedbackFrom')?.value;
+  const toDate = document.getElementById('adminFeedbackTo')?.value;
+  if (eventId) params.set('eventId', eventId);
+  if (fromDate) params.set('fromDate', fromDate);
+  if (toDate) params.set('toDate', toDate);
+  return params.toString();
+}
+
+async function renderAdminFeedbackReport(area) {
+  if (currentRole !== 'teacher') {
+    area.innerHTML = '<div class="alert alert-danger">You are not authorized to view this report.</div>';
+    return;
+  }
+
+  area.innerHTML = `
+    <div class="panel-card mb-3">
+      <div class="panel-card-title"><i class="bi bi-chat-square-text"></i>Feedback Report</div>
+      <form id="adminFeedbackFilters" class="row g-2 align-items-end">
+        <div class="col-12 col-md-4">
+          <label class="form-label" for="adminFeedbackEvent">Event</label>
+          <select class="form-select" id="adminFeedbackEvent"><option value="">All events</option></select>
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label" for="adminFeedbackFrom">Submitted from</label>
+          <input class="form-control" type="date" id="adminFeedbackFrom">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label" for="adminFeedbackTo">Submitted to</label>
+          <input class="form-control" type="date" id="adminFeedbackTo">
+        </div>
+        <div class="col-6 col-md-2 d-grid">
+          <button class="btn btn-primary" type="submit"><i class="bi bi-funnel me-1"></i>Apply</button>
+        </div>
+        <div class="col-6 col-md-2 d-grid">
+          <button class="btn btn-outline-secondary" type="button" onclick="resetAdminFeedbackFilters()">Reset</button>
+        </div>
+      </form>
+      <div class="d-flex justify-content-end gap-2 mt-3">
+        <button class="btn btn-outline-success btn-sm" type="button" onclick="exportAdminFeedbackCSV()">
+          <i class="bi bi-file-earmark-spreadsheet me-1"></i>Export CSV
+        </button>
+        <button class="btn btn-outline-danger btn-sm" type="button" onclick="exportAdminFeedbackPDF()">
+          <i class="bi bi-file-earmark-pdf me-1"></i>Export PDF
+        </button>
+      </div>
+    </div>
+    <div id="adminFeedbackReportContent">${loadingHTML()}</div>
+  `;
+
+  document.getElementById('adminFeedbackFilters').addEventListener('submit', event => {
+    event.preventDefault();
+    loadAdminFeedbackReport();
+  });
+  await loadAdminFeedbackReport();
+}
+
+async function loadAdminFeedbackReport() {
+  const content = document.getElementById('adminFeedbackReportContent');
+  if (!content) return;
+  adminFeedbackCharts.forEach(chart => chart.destroy());
+  adminFeedbackCharts = [];
+  latestAdminFeedbackRows = [];
+  content.innerHTML = loadingHTML();
+
+  try {
+    const query = adminFeedbackFilterQuery();
+    const report = await apiFetch(`/api/admin/reports/feedback${query ? `?${query}` : ''}`);
+    latestAdminFeedbackRows = report.feedbacks;
+
+    const eventSelect = document.getElementById('adminFeedbackEvent');
+    const selectedEvent = eventSelect.value;
+    eventSelect.innerHTML = `<option value="">All events</option>${report.events.map(event =>
+      `<option value="${escapeReportHtml(event._id)}">${escapeReportHtml(event.title)} (${escapeReportHtml(event.eventDate || '')})</option>`
+    ).join('')}`;
+    if ([...eventSelect.options].some(option => option.value === selectedEvent)) eventSelect.value = selectedEvent;
+
+    content.innerHTML = `
+      <div class="row g-3 mb-3">
+        ${[
+          ['Responses', report.summary.totalResponses, 'bi-chat-dots', 'stat-icon-blue'],
+          ['Overall Average', `${report.summary.overallAverage} / 5`, 'bi-star-fill', 'stat-icon-gold'],
+          ['Events Represented', report.summary.eventCount, 'bi-calendar-event', 'stat-icon-purple']
+        ].map(([label, value, icon, cls]) => `
+          <div class="col-12 col-md-4"><div class="stat-card"><div><div class="stat-card-label">${label}</div><div class="stat-card-value">${value}</div></div><div class="stat-icon ${cls}"><i class="bi ${icon}"></i></div></div></div>
+        `).join('')}
+      </div>
+      <div class="row g-3 mb-3">
+        <div class="col-lg-6"><div class="panel-card"><div class="panel-card-title"><i class="bi bi-bar-chart"></i>Average Ratings by Dimension</div><canvas id="adminFeedbackAverages" height="220"></canvas></div></div>
+        <div class="col-lg-6"><div class="panel-card"><div class="panel-card-title"><i class="bi bi-bar-chart-steps"></i>Rating Distribution</div><canvas id="adminFeedbackDistribution" height="220"></canvas></div></div>
+      </div>
+      <div class="panel-card">
+        <div class="panel-card-title"><i class="bi bi-list-ul"></i>Individual Responses (${report.feedbacks.length})</div>
+        <div class="table-responsive">
+          <table class="table table-sm table-bordered table-hover align-middle" style="font-size:0.82rem;">
+            <thead class="table-light"><tr><th>Event</th><th>Submitted</th><th>Student / USN</th><th>Overall</th><th>Organization</th><th>Content</th><th>Speaker</th><th>Venue</th><th>Comments &amp; Suggestions</th></tr></thead>
+            <tbody>${report.feedbacks.length ? report.feedbacks.map(feedback => {
+              const comments = [feedback.comments, feedback.suggestions ? `Suggestion: ${feedback.suggestions}` : ''].filter(Boolean).join(' | ');
+              return `<tr>
+                <td>${escapeReportHtml(feedback.event?.title || 'Event unavailable')}</td>
+                <td>${feedback.createdAt ? new Date(feedback.createdAt).toLocaleString() : '-'}</td>
+                <td>${escapeReportHtml(feedback.student?.fullName || 'Student unavailable')}<div class="text-muted small">${escapeReportHtml(feedback.student?.usn || '')}</div></td>
+                <td class="text-center fw-bold">${feedback.overallRating ?? '-'}</td><td class="text-center">${feedback.organizationRating ?? '-'}</td>
+                <td class="text-center">${feedback.contentQuality ?? '-'}</td><td class="text-center">${feedback.speakerRating ?? '-'}</td><td class="text-center">${feedback.venueRating ?? '-'}</td>
+                <td>${escapeReportHtml(comments || '-')}</td>
+              </tr>`;
+            }).join('') : `<tr><td colspan="9">${emptyState('bi-chat-square', 'No feedback responses match these filters.')}</td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    adminFeedbackCharts = [
+      new Chart(document.getElementById('adminFeedbackAverages'), {
+        type: 'bar',
+        data: {
+          labels: ['Overall', 'Organization', 'Content', 'Speaker', 'Venue'],
+          datasets: [{ label: 'Average rating / 5', data: [
+            report.summary.averages.overallRating, report.summary.averages.organizationRating,
+            report.summary.averages.contentQuality, report.summary.averages.speakerRating,
+            report.summary.averages.venueRating
+          ], backgroundColor: ['#7B1FA2', '#1565C0', '#00897B', '#F57F17', '#E53935'], borderRadius: 4 }]
+        },
+        options: { responsive: true, scales: { y: { min: 0, max: 5, ticks: { stepSize: 1 } } }, plugins: { legend: { display: false } } }
+      }),
+      new Chart(document.getElementById('adminFeedbackDistribution'), {
+        type: 'bar',
+        data: {
+          labels: ['1', '2', '3', '4', '5'],
+          datasets: [
+            ['Overall', 'overallRating', '#7B1FA2'], ['Organization', 'organizationRating', '#1565C0'],
+            ['Content', 'contentQuality', '#00897B'], ['Speaker', 'speakerRating', '#F57F17'], ['Venue', 'venueRating', '#E53935']
+          ].map(([label, field, color]) => ({ label, data: [1, 2, 3, 4, 5].map(rating => report.ratingDistribution[field][rating]), backgroundColor: color }))
+        },
+        options: { responsive: true, scales: { x: { title: { display: true, text: 'Rating' } }, y: { beginAtZero: true, ticks: { precision: 0 } } } }
+      })
+    ];
+  } catch (err) {
+    content.innerHTML = `<div class="alert alert-danger">${escapeReportHtml(err.message)}</div>`;
+  }
+}
+
+function resetAdminFeedbackFilters() {
+  document.getElementById('adminFeedbackFilters')?.reset();
+  loadAdminFeedbackReport();
+}
+
+function exportAdminFeedbackCSV() {
+  if (currentRole !== 'teacher') return;
+  if (!latestAdminFeedbackRows.length) { showToast('No feedback data to export', 'warning'); return; }
+  const csvCell = value => {
+    const text = String(value ?? '');
+    const safeText = /^[\t\r\n ]*[=+\-@]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replace(/"/g, '""')}"`;
+  };
+  const headers = ['Event', 'Event Date', 'Feedback Submitted', 'Student Name', 'USN', 'Department', 'Overall', 'Organization', 'Content', 'Speaker', 'Venue', 'Comments', 'Suggestions', 'Form Responses'];
+  const rows = latestAdminFeedbackRows.map(feedback => [
+    feedback.event?.title, feedback.event?.eventDate, feedback.createdAt,
+    feedback.student?.fullName, feedback.student?.usn, feedback.student?.department,
+    feedback.overallRating, feedback.organizationRating, feedback.contentQuality,
+    feedback.speakerRating, feedback.venueRating, feedback.comments, feedback.suggestions,
+    JSON.stringify(feedback.formResponses || {})
+  ].map(csvCell).join(','));
+  const blob = new Blob([`\uFEFF${[headers.map(csvCell).join(','), ...rows].join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
+  const link = document.createElement('a');
+  const downloadUrl = URL.createObjectURL(blob);
+  link.href = downloadUrl;
+  link.download = 'GSSSIETW-Teacher-Feedback-Report.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+}
+
+function exportAdminFeedbackPDF() {
+  if (currentRole !== 'teacher') return;
+  const query = adminFeedbackFilterQuery();
+  downloadWithAuth(`/api/admin/reports/feedback/pdf${query ? `?${query}` : ''}`);
+}
+
+let latestAdminEventRows = [];
+let adminEventCharts = [];
+
+function adminEventFilterQuery() {
+  const params = new URLSearchParams();
+  const department = document.getElementById('adminEventDepartment')?.value;
+  const fromDate = document.getElementById('adminEventFrom')?.value;
+  const toDate = document.getElementById('adminEventTo')?.value;
+  if (department) params.set('department', department);
+  if (fromDate) params.set('fromDate', fromDate);
+  if (toDate) params.set('toDate', toDate);
+  return params.toString();
+}
+
+async function renderAdminEventReport(area) {
+  if (currentRole !== 'teacher') {
+    area.innerHTML = '<div class="alert alert-danger">You are not authorized to view this report.</div>';
+    return;
+  }
+
+  area.innerHTML = `
+    <div class="panel-card mb-3">
+      <div class="panel-card-title"><i class="bi bi-file-earmark-bar-graph"></i>Event Report</div>
+      <form id="adminEventFilters" class="row g-2 align-items-end">
+        <div class="col-12 col-md-4">
+          <label class="form-label" for="adminEventDepartment">Department</label>
+          <select class="form-select" id="adminEventDepartment"><option value="">All departments</option></select>
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label" for="adminEventFrom">Event date from</label>
+          <input class="form-control" type="date" id="adminEventFrom">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label" for="adminEventTo">Event date to</label>
+          <input class="form-control" type="date" id="adminEventTo">
+        </div>
+        <div class="col-6 col-md-2 d-grid">
+          <button class="btn btn-primary" type="submit"><i class="bi bi-funnel me-1"></i>Apply</button>
+        </div>
+        <div class="col-6 col-md-2 d-grid">
+          <button class="btn btn-outline-secondary" type="button" onclick="resetAdminEventFilters()">Reset</button>
+        </div>
+      </form>
+      <div class="d-flex justify-content-end gap-2 mt-3">
+        <button class="btn btn-outline-success btn-sm" type="button" onclick="exportAdminEventCSV()">
+          <i class="bi bi-file-earmark-spreadsheet me-1"></i>Export CSV
+        </button>
+        <button class="btn btn-outline-danger btn-sm" type="button" onclick="exportAdminEventPDF()">
+          <i class="bi bi-file-earmark-pdf me-1"></i>Export PDF
+        </button>
+      </div>
+    </div>
+    <div id="adminEventReportContent">${loadingHTML()}</div>
+  `;
+
+  document.getElementById('adminEventFilters').addEventListener('submit', event => {
+    event.preventDefault();
+    loadAdminEventReport();
+  });
+  await loadAdminEventReport();
+}
+
+async function loadAdminEventReport() {
+  const content = document.getElementById('adminEventReportContent');
+  if (!content) return;
+  adminEventCharts.forEach(chart => chart.destroy());
+  adminEventCharts = [];
+  latestAdminEventRows = [];
+  content.innerHTML = loadingHTML();
+
+  try {
+    const query = adminEventFilterQuery();
+    const report = await apiFetch(`/api/admin/reports/events${query ? `?${query}` : ''}`);
+    latestAdminEventRows = report.events;
+
+    const departmentSelect = document.getElementById('adminEventDepartment');
+    const selectedDepartment = departmentSelect.value;
+    departmentSelect.innerHTML = `<option value="">All departments</option>${report.departments.map(department =>
+      `<option value="${escapeReportHtml(department)}">${escapeReportHtml(department)}</option>`
+    ).join('')}`;
+    if ([...departmentSelect.options].some(option => option.value === selectedDepartment)) departmentSelect.value = selectedDepartment;
+
+    content.innerHTML = `
+      <div class="row g-3 mb-3">
+        ${[
+          ['Total Events', report.summary.totalEvents, 'bi-calendar-event', 'stat-icon-purple'],
+          ['Registrations', report.summary.registrationCount, 'bi-people', 'stat-icon-blue'],
+          ['Present', report.summary.presentCount, 'bi-person-check', 'stat-icon-green'],
+          ['Attendance Rate', `${report.summary.attendanceRate}%`, 'bi-clipboard-check', 'stat-icon-gold']
+        ].map(([label, value, icon, cls]) => `
+          <div class="col-6 col-xl-3"><div class="stat-card"><div><div class="stat-card-label">${label}</div><div class="stat-card-value">${value}</div></div><div class="stat-icon ${cls}"><i class="bi ${icon}"></i></div></div></div>
+        `).join('')}
+      </div>
+      <div class="row g-3 mb-3">
+        <div class="col-lg-5"><div class="panel-card"><div class="panel-card-title"><i class="bi bi-diagram-3"></i>Events by Department</div><canvas id="adminEventDepartments" height="220"></canvas></div></div>
+        <div class="col-lg-7"><div class="panel-card"><div class="panel-card-title"><i class="bi bi-bar-chart"></i>Registrations and Attendance by Event</div><canvas id="adminEventParticipation" height="220"></canvas></div></div>
+      </div>
+      <div class="panel-card">
+        <div class="panel-card-title"><i class="bi bi-list-ul"></i>Event Details (${report.events.length})</div>
+        <div class="table-responsive">
+          <table class="table table-sm table-bordered table-hover align-middle" style="font-size:0.82rem;">
+            <thead class="table-light"><tr><th>Event</th><th>Date</th><th>Department</th><th>Venue</th><th>Organizer</th><th>Status</th><th>Registrations</th><th>Present</th><th>Absent</th><th>Attendance Rate</th></tr></thead>
+            <tbody>${report.events.length ? report.events.map(event => `<tr>
+              <td><div class="fw-semibold">${escapeReportHtml(event.title)}</div><div class="text-muted small">${escapeReportHtml(event.category || '')}</div></td>
+              <td>${escapeReportHtml(event.eventDate || '-')}</td><td>${escapeReportHtml(event.department || 'Unspecified')}</td>
+              <td>${escapeReportHtml(event.venue?.name || 'Not recorded')}</td>
+              <td>${escapeReportHtml(event.organizerName || event.createdBy?.name || 'Not recorded')}</td>
+              <td>${getStatusBadge(event.status || 'Unknown')}</td><td class="text-center">${event.stats.registrationCount}</td>
+              <td class="text-center">${event.stats.presentCount}</td><td class="text-center">${event.stats.absentCount}</td>
+              <td class="text-center">${event.stats.attendanceRate}% <span class="text-muted small">(${event.stats.attendanceRecordCount} marked)</span></td>
+            </tr>`).join('') : `<tr><td colspan="10">${emptyState('bi-calendar', 'No events match these filters.')}</td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    const topEvents = [...report.events].sort((a, b) => b.stats.registrationCount - a.stats.registrationCount).slice(0, 10);
+    adminEventCharts = [
+      new Chart(document.getElementById('adminEventDepartments'), {
+        type: 'bar',
+        data: {
+          labels: report.departmentStats.map(item => item.department),
+          datasets: [{ label: 'Events', data: report.departmentStats.map(item => item.eventCount), backgroundColor: '#7B1FA2' }]
+        },
+        options: { indexAxis: 'y', responsive: true, scales: { x: { beginAtZero: true, ticks: { precision: 0 } } }, plugins: { legend: { display: false } } }
+      }),
+      new Chart(document.getElementById('adminEventParticipation'), {
+        type: 'bar',
+        data: {
+          labels: topEvents.map(event => event.title.length > 22 ? `${event.title.slice(0, 22)}...` : event.title),
+          datasets: [
+            { label: 'Registrations', data: topEvents.map(event => event.stats.registrationCount), backgroundColor: '#1565C0' },
+            { label: 'Present', data: topEvents.map(event => event.stats.presentCount), backgroundColor: '#00897B' }
+          ]
+        },
+        options: { responsive: true, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+      })
+    ];
+  } catch (err) {
+    content.innerHTML = `<div class="alert alert-danger">${escapeReportHtml(err.message)}</div>`;
+  }
+}
+
+function resetAdminEventFilters() {
+  document.getElementById('adminEventFilters')?.reset();
+  loadAdminEventReport();
+}
+
+function exportAdminEventCSV() {
+  if (currentRole !== 'teacher') return;
+  if (!latestAdminEventRows.length) { showToast('No event data to export', 'warning'); return; }
+  const csvCell = value => {
+    const text = String(value ?? '');
+    const safeText = /^[\t\r\n ]*[=+\-@]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replace(/"/g, '""')}"`;
+  };
+  const headers = ['Event', 'Event Date', 'Department', 'Venue', 'Organizer', 'Faculty Coordinator', 'Status', 'Category', 'Registrations', 'Present', 'Absent', 'Attendance Records', 'Attendance Rate'];
+  const rows = latestAdminEventRows.map(event => [
+    event.title, event.eventDate, event.department, event.venue?.name, event.organizerName,
+    event.facultyCoordinator, event.status, event.category, event.stats.registrationCount,
+    event.stats.presentCount, event.stats.absentCount, event.stats.attendanceRecordCount,
+    `${event.stats.attendanceRate}%`
+  ].map(csvCell).join(','));
+  const blob = new Blob([`\uFEFF${[headers.map(csvCell).join(','), ...rows].join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
+  const link = document.createElement('a');
+  const downloadUrl = URL.createObjectURL(blob);
+  link.href = downloadUrl;
+  link.download = 'GSSSIETW-Teacher-Event-Report.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+}
+
+function exportAdminEventPDF() {
+  if (currentRole !== 'teacher') return;
+  const query = adminEventFilterQuery();
+  downloadWithAuth(`/api/admin/reports/events/pdf${query ? `?${query}` : ''}`);
 }
 
 async function renderAdminStudents(area) {
