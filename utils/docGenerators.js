@@ -1,7 +1,8 @@
-﻿const PDFDocument = require('pdfkit');
+const PDFDocument = require('pdfkit');
 const path = require('path');
 const { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } = require('docx');
 const fs = require('fs');
+const Teacher = require('../models/Teacher');
 
 const COLLEGE_NAME  = process.env.COLLEGE_NAME || 'GSSSIETW';
 const COLLEGE_FULL  = 'Geetha Shishu Shikshana Sangha (R)';
@@ -23,8 +24,8 @@ const cleanText = (str) => String(str || '').replace(/\r\n/g, '\n').replace(/\r/
 
 /**
  * Draws the official GSSSIETW letterhead.
- * If letterhead.png exists → places it as a full-width image (pixel-perfect).
- * Otherwise → falls back to drawn version.
+ * If letterhead.png exists ? places it as a full-width image (pixel-perfect).
+ * Otherwise ? falls back to drawn version.
  * Returns the Y coordinate to start body content from.
  */
 const drawOfficialLetterhead = (doc) => {
@@ -82,7 +83,7 @@ const drawOfficialLetterhead = (doc) => {
 
 
 /**
- * Generates an attractive Event Poster PDF stream â€” GSSSIETW branded with real logo
+ * Generates an attractive Event Poster PDF stream — GSSSIETW branded with real logo
  */
 const generateEventPosterPDF = (event, venue, res) => {
   const doc = new PDFDocument({ size: 'A4', margin: 0 });
@@ -194,7 +195,7 @@ const generateEventPosterPDF = (event, venue, res) => {
 
 /**
 /**
- * Generates Event Rules Document in PDF format â€” official GSSSIETW letterhead
+ * Generates Event Rules Document in PDF format — official GSSSIETW letterhead
  */
 const generateEventRulesPDF = (event, venue, res) => {
   const doc = new PDFDocument({ size: 'A4', margin: 0 });
@@ -286,7 +287,7 @@ const generateEventRulesPDF = (event, venue, res) => {
 };
 
 /**
- * Generates Event Rules Document in DOCX (Word) format â€” GSSSIETW branded
+ * Generates Event Rules Document in DOCX (Word) format — GSSSIETW branded
  */
 const generateEventRulesDOCX = async (event, venue, res) => {
   const doc = new Document({
@@ -312,8 +313,8 @@ const generateEventRulesDOCX = async (event, venue, res) => {
           children: [new TextRun({ text: `Event Title: ${event.title}`, bold: true, size: 28, color: '4A148C' })],
           spacing: { after: 160 }
         }),
-        new Paragraph({ children: [new TextRun({ text: `Date & Time: ${event.eventDate}  (${event.startTime} â€“ ${event.endTime})` })], spacing: { after: 80 } }),
-        new Paragraph({ children: [new TextRun({ text: `Venue: ${venue ? `${venue.name} â€“ ${venue.location}` : 'Campus Venue, GSSSIETW'}` })], spacing: { after: 80 } }),
+        new Paragraph({ children: [new TextRun({ text: `Date & Time: ${event.eventDate}  (${event.startTime} – ${event.endTime})` })], spacing: { after: 80 } }),
+        new Paragraph({ children: [new TextRun({ text: `Venue: ${venue ? `${venue.name} – ${venue.location}` : 'Campus Venue, GSSSIETW'}` })], spacing: { after: 80 } }),
         new Paragraph({ children: [new TextRun({ text: `Reporting Time: ${event.reportingTime}` })], spacing: { after: 80 } }),
         new Paragraph({ children: [new TextRun({ text: `Organizer: ${event.organizerName}   |   Faculty Coordinator: ${event.facultyCoordinator}` })], spacing: { after: 320 } }),
 
@@ -360,118 +361,658 @@ const generateEventRulesDOCX = async (event, venue, res) => {
 };
 
 /**
- * Generates Landscape Certificate PDF â€” GSSSIETW branded with real logo
+ * Generates Landscape Certificate PDF — GSSSIETW branded with real logo
  */
-const generateCertificatePDF = (cert, res) => {
-  const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 0 });
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="Certificate-${cert.certificateId}.pdf"`);
-  doc.pipe(res);
 
-  // Helper: strip \r and control chars
-  const clean = (str) => String(str || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+
+const generateCertificatePDF = async (cert, res) => {
+  const event = cert.event || {};
+  const eventName = String(event.title || cert.eventName || 'Event').trim();
+  const department = String(event.department || '').trim();
+  const category = String(event.category || '').toLowerCase();
 
   const W = 841.89;
   const H = 595.28;
+  const SCALE = W / 1176;
+  const px = (value) => value * SCALE;
 
-  // ---- BACKGROUND ----
-  doc.rect(0, 0, W, H).fill('#FDF8FF');
+  const templateDir = path.join(
+    __dirname, '..', 'assets', 'certificates', 'templates'
+  );
 
-  // Outer border
-  doc.rect(20, 20, W - 40, H - 40).lineWidth(5).strokeColor(COLOR_PRIMARY).stroke();
-  // Inner border
-  doc.rect(32, 32, W - 64, H - 64).lineWidth(1.5).strokeColor(COLOR_GOLD).stroke();
+  const signatureDir = path.join(
+    __dirname, '..', 'assets', 'certificates',
+    'signatures', 'processed'
+  );
 
-  // ---- HEADER STRIP ----
-  doc.rect(20, 20, W - 40, 105).fill(COLOR_DARK);
 
-  // Logo in header (left side)
-  try {
-    doc.image(LOGO_PATH, 36, 28, { width: 86, height: 86 });
-  } catch (_) {}
 
-  // College name text (right of logo)
-  doc.fillColor(COLOR_GOLD).fontSize(26).font('Helvetica-Bold')
-     .text('GSSSIETW', 136, 32, { width: W - 180 });
-  doc.fillColor('#E1BEE7').fontSize(10).font('Helvetica')
-     .text('GEETHA SHISHU SHIKSHANA SANGHA (R)', 136, 64, { width: W - 180 });
-  doc.fillColor('#CE93D8').fontSize(9).font('Helvetica')
-     .text('INSTITUTE OF ENGINEERING AND TECHNOLOGY FOR WOMEN  |  MYSURU, KARNATAKA', 136, 82, { width: W - 180 });
+  // Select certificate template based on event category.
+  const technicalCategories = [
+    'technical',
+    'seminar',
+    'workshop',
+    'guest lecture',
+    'non-technical',
+    'non technical'
+  ];
 
-  // ---- CERTIFICATE TITLE ----
-  doc.fillColor(COLOR_ACCENT).fontSize(32).font('Helvetica-Bold')
-     .text('CERTIFICATE OF PARTICIPATION', 50, 148, { align: 'center', width: W - 100 });
+  const culturalCategories = ['cultural', 'sports'];
 
-  // Decorative line
-  const lineY = 192;
-  doc.moveTo(180, lineY).lineTo(W - 180, lineY).lineWidth(1.5).strokeColor('#CE93D8').stroke();
+  const competitionCategories = [
+    'hackathon',
+    'competition',
+    'competitions'
+  ];
 
-  // ---- BODY TEXT ----
-  doc.fillColor('#546E7A').fontSize(14).font('Helvetica')
-     .text('This is to proudly certify that', 50, 208, { align: 'center', width: W - 100 });
+  const isTechnical = technicalCategories.includes(category);
 
-  doc.fillColor(COLOR_DARK).fontSize(32).font('Helvetica-Bold')
-     .text(clean(cert.studentName).toUpperCase(), 50, 234, { align: 'center', width: W - 100 });
+  let templateName;
 
-  // USN pill
-  doc.roundedRect(W / 2 - 90, 278, 180, 26, 13).fill(COLOR_PRIMARY);
-  doc.fillColor(COLOR_WHITE).fontSize(12).font('Helvetica-Bold')
-     .text(`USN: ${clean(cert.usn)}`, W / 2 - 90, 284, { align: 'center', width: 180 });
-
-  doc.fillColor('#455A64').fontSize(14).font('Helvetica')
-     .text('has successfully participated in', 50, 320, { align: 'center', width: W - 100 });
-
-  doc.fillColor(COLOR_PRIMARY).fontSize(22).font('Helvetica-Bold')
-     .text(`"${clean(cert.eventName)}"`, 50, 345, { align: 'center', width: W - 100 });
-
-  doc.fillColor('#455A64').fontSize(13).font('Helvetica')
-     .text(`conducted on  ${clean(cert.eventDate)}  at GSSSIETW Campus.`, 50, 380, { align: 'center', width: W - 100 });
-
-  // ---- SIGNATURES ----
-  const sigY = 452;
-
-  // Left signature
-  doc.moveTo(90, sigY).lineTo(265, sigY).lineWidth(1).strokeColor('#90A4AE').stroke();
-  doc.fillColor(COLOR_DARK).fontSize(11).font('Helvetica-Bold')
-     .text(clean(cert.coordinatorName), 90, sigY + 7, { width: 175, align: 'center' });
-  doc.fillColor('#78909C').fontSize(9.5).font('Helvetica')
-     .text('Faculty Coordinator', 90, sigY + 25, { width: 175, align: 'center' });
-
-  // Centre seal with real logo
-  try {
-    doc.circle(W / 2, sigY + 12, 42).lineWidth(2.5).strokeColor(COLOR_GOLD).stroke();
-    doc.circle(W / 2, sigY + 12, 36).lineWidth(1).strokeColor(COLOR_ACCENT).stroke();
-    doc.image(LOGO_PATH, W / 2 - 26, sigY - 15, { width: 52, height: 52 });
-  } catch (_) {
-    doc.circle(W / 2, sigY + 10, 38).lineWidth(2.5).strokeColor(COLOR_GOLD).stroke();
-    doc.fillColor(COLOR_GOLD).fontSize(9).font('Helvetica-Bold')
-       .text('GSSSIETW', W / 2 - 25, sigY - 2, { width: 50, align: 'center' });
-    doc.fillColor(COLOR_ACCENT).fontSize(7).font('Helvetica')
-       .text('VERIFIED', W / 2 - 20, sigY + 12, { width: 40, align: 'center' });
+  if (technicalCategories.includes(category)) {
+    templateName = 'tech.jpeg';
+ } else if (culturalCategories.includes(category)) {
+  templateName = 'simple1_clean.png';
+} else if (competitionCategories.includes(category)) {
+  templateName = 'simple2_clean.png';
+} else {
+    templateName = 'simple3.jpeg';
   }
 
-  // Right signature
-  doc.moveTo(W - 265, sigY).lineTo(W - 90, sigY).lineWidth(1).strokeColor('#90A4AE').stroke();
-  doc.fillColor(COLOR_DARK).fontSize(11).font('Helvetica-Bold')
-     .text('Principal / Dean', W - 265, sigY + 7, { width: 175, align: 'center' });
-  doc.fillColor('#78909C').fontSize(9.5).font('Helvetica')
-     .text('GSSSIETW', W - 265, sigY + 25, { width: 175, align: 'center' });
+  const templatePath = path.join(templateDir, templateName);
 
-  // ---- FOOTER ----
-  const footerY = H - 62;
-  doc.moveTo(50, footerY).lineTo(W - 50, footerY).lineWidth(0.8).strokeColor('#CE93D8').stroke();
-  const issuedStr = new Date(cert.issueDate).toISOString().split('T')[0];
-  doc.fillColor('#90A4AE').fontSize(9.5).font('Helvetica')
-     .text(
-       `Certificate ID: ${cert.certificateId}   |   Issue Date: ${issuedStr}   |   GSSSIETW Event Management Portal`,
-       50, footerY + 10, { align: 'center', width: W - 100 }
-     );
+  if (!fs.existsSync(templatePath)) {
+    throw new Error(`Certificate template not found: ${templatePath}`);
+  }
+
+
+
+  // Normalize department names so abbreviations and full names match.
+  const getDepartmentKey = (value) => {
+    const normalized = String(value || '')
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+    if (/information science/.test(normalized) || normalized === 'ise') return 'ISE';
+    if (/computer science/.test(normalized) || normalized === 'cse') return 'CSE';
+   if (/electrical/.test(normalized) || normalized === 'eee') return 'EEE';
+if (/electronics/.test(normalized) || normalized === 'ece') return 'ECE';
+    if (/chem/.test(normalized)) return 'CHEM';
+    if (/phys/.test(normalized)) return 'PHY';
+
+    return normalized.replace(/\s+/g, ' ').toUpperCase();
+  };
+
+  const normalizedEventDepartment = department.toLowerCase().trim();
+
+  const isCollegeWide =
+    !department ||
+    normalizedEventDepartment === 'all departments' ||
+    normalizedEventDepartment === 'college wide' ||
+    normalizedEventDepartment === 'college-wide';
+
+  let departmentCode = isCollegeWide
+    ? 'ALL DEPARTMENTS'
+    : getDepartmentKey(department);
+
+  let hodPath = null;
+
+  // Find the active HOD of the event's department.
+  // The event organizer does not need to be the HOD.
+  if (!isCollegeWide) {
+    const activeTeachers = await Teacher.find({
+      isActive: true
+    }).select('department designation').lean();
+
+    const hod = activeTeachers.find((teacher) => {
+      const designation = String(teacher.designation || '')
+        .toLowerCase()
+        .replace(/&/g, ' and ')
+        .replace(/[.,]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      const isHOD =
+        /\bhod\b/.test(designation) ||
+        /\bhead of (the )?department\b/.test(designation) ||
+        /\bprofessor and head\b/.test(designation);
+
+      return (
+        isHOD &&
+        getDepartmentKey(teacher.department) === departmentCode
+      );
+    });
+
+    if (hod) {
+  const signatureFiles = {
+    ISE: 'ISEhod.png',
+    CSE: 'CSEhod.png',
+    EEE: 'EEEhod.png',
+    CHEM: 'Chemhod.png',
+    PHY: 'Physhod.png'
+  };
+
+      const signatureFile = signatureFiles[departmentCode];
+
+      if (signatureFile) {
+        const processedPath = path.join(signatureDir, signatureFile);
+        const originalPath = path.join(
+  __dirname, '..', 'assets', 'certificates',
+  'signatures', signatureFile.replace('.png', '.jpeg')
+);
+
+        if (fs.existsSync(processedPath)) {
+          hodPath = processedPath;
+        } else if (fs.existsSync(originalPath)) {
+          hodPath = originalPath;
+        }
+      }
+    }
+  }
+
+  const collegeHeadPath = path.join(
+  signatureDir, 'clgHEAD.png'
+);
+const principalPath = path.join(signatureDir, 'princi.png');
+  const doc = new PDFDocument({
+    size: 'A4',
+    layout: 'landscape',
+    margin: 0
+  });
+
+
+  const studentName = String(cert.studentName || 'Student').trim();
+  const usn = String(cert.usn || '').trim();
+
+  const organizer = String(
+    event.organizerName || event.coordinatorName || department || 'GSSSIETW'
+  ).trim();
+
+  const dateValue = event.eventDate || cert.eventDate;
+  let eventDate = '';
+
+  if (dateValue) {
+    const parsedDate = new Date(dateValue);
+
+    eventDate = !Number.isNaN(parsedDate.getTime())
+      ? parsedDate.toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'long',
+          year: 'numeric'
+        })
+      : String(dateValue);
+  }
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="Certificate-${cert.usn || 'Student'}.pdf"`
+  );
+
+  doc.pipe(res);
+
+  // Original template artwork.
+  doc.image(templatePath, 0, 0, {
+    width: W,
+    height: H
+  });
+
+  // Cover only the printed placeholder text.
+  // The original decorative artwork, labels and seal remain.
+  const coverPlaceholder = (x, y, width, height) => {
+  doc
+    .rect(px(x), px(y), px(width), px(height))
+    .fill(
+      isTechnical
+        ? '#F6F5F0'
+        : ['cultural', 'sports'].includes(category)
+          ? '#F9F7E8'
+          : '#FBF6E9'
+    );
+};
+
+  // Draw a single line of centered text, shrinking it if necessary.
+  const drawField = (
+    value,
+    x,
+    y,
+    width,
+    height,
+    options = {}
+  ) => {
+    if (!value) return;
+
+    const text = String(value);
+    const font = options.font || 'Times-Roman';
+    const color = options.color || '#172F4A';
+
+    let fontSize = options.fontSize || 20;
+    const minFontSize = options.minFontSize || 9;
+    const maxWidth = px(width);
+
+    doc.font(font).fontSize(fontSize);
+
+    while (
+      doc.widthOfString(text) > maxWidth &&
+      fontSize > minFontSize
+    ) {
+      fontSize -= 0.5;
+      doc.fontSize(fontSize);
+    }
+
+    const textHeight = doc.currentLineHeight();
+
+    doc
+      .font(font)
+      .fontSize(fontSize)
+      .fillColor(color)
+      .text(text, px(x), px(y) + (px(height) - textHeight) / 2, {
+        width: maxWidth,
+        align: 'center',
+        lineBreak: false
+      });
+  };
+
+  /*
+   * SIMPLE2 TEMPLATE
+   * Coordinates are measured against the 1176 x 832 artwork.
+   */
+
+  if (!isTechnical) {
+        const isCulturalOrSports = ['cultural', 'sports'].includes(category);
+
+    // Student name.
+if (isCulturalOrSports) {
+
+  drawField(studentName, 313, 395, 547, 65, {
+    font: 'Times-Bold',
+    fontSize: 32,
+    minFontSize: 18,
+    color: '#173452'
+  });
+
+  // USN � only one placeholder cover and one text drawing.
+
+  drawField(`USN: ${usn}`, 440, 450, 296, 38, {
+    font: 'Times-Roman',
+    fontSize: 17,
+    minFontSize: 12,
+    color: '#172F4A'
+  });
+
+// Replace the original [EVENT_NAME] text.
+
+
+drawField(eventName, 460, 532, 255, 38, {
+  font: 'Times-Bold',
+  fontSize: 22,
+  minFontSize: 12,
+  color: '#173452'
+});
+} else {
+  // Preserve existing positions for other templates.
+  coverPlaceholder(350, 398, 476, 60);
+
+  drawField(studentName, 350, 398, 476, 60, {
+    font: 'Times-Bold',
+    fontSize: 32,
+    minFontSize: 18,
+    color: '#173452'
+  });
+
+  coverPlaceholder(440, 464, 296, 34);
+
+  drawField(`USN: ${usn}`, 440, 464, 296, 34, {
+    font: 'Times-Roman',
+    fontSize: 17,
+    minFontSize: 12,
+    color: '#172F4A'
+  });
+
+  coverPlaceholder(440, 536, 296, 42);
+
+  drawField(eventName, 440, 536, 296, 42, {
+    font: 'Times-Bold',
+    fontSize: 22,
+    minFontSize: 12,
+    color: '#173452'
+  });
+}
+
+        // Event-specific formal certificate description.
+    const certificateDescription = (() => {
+      switch (category) {
+        case 'technical':
+        case 'hackathon':
+          return 'showcasing technical knowledge, innovation and problem-solving skills';
+
+        case 'cultural':
+          return 'celebrating creativity, artistic expression and cultural enthusiasm';
+
+        case 'workshop':
+          return 'providing hands-on learning and practical skill development';
+
+        case 'seminar':
+        case 'guest lecture':
+          return 'gaining valuable insights through knowledge-sharing and expert interaction';
+
+        case 'sports':
+          return 'demonstrating teamwork, discipline and sportsmanship';
+
+        default:
+          return 'participating with enthusiasm and contributing to the event';
+      }
+    })();
+
+    const categoryLabel = category
+      ? category.replace(/\b\w/g, char => char.toUpperCase())
+      : 'Special';
+
+    const collegeName =
+      'GSSS Institute of Engineering and Technology for Women';
+
+    const organizerText = isCollegeWide
+      ? `organized by ${collegeName}`
+      : `organized by the Department of ${department}, ${collegeName}`;
+
+    const descriptionText =
+      `This ${categoryLabel} event was ${organizerText}, ` +
+      `${certificateDescription}` +
+      (eventDate ? ` on ${eventDate}.` : '.');
+
+        const descriptionX = px(170);
+    const descriptionY = px(575);
+    const descriptionWidth = px(836);
+    const descriptionHeight = px(105);
+
+let descriptionFontSize = isCulturalOrSports ? 16 : 14;
+const minDescriptionFontSize = isCulturalOrSports ? 13 : 10;
+
+doc.font('Times-Roman');
+
+while (
+  descriptionFontSize > minDescriptionFontSize &&
+  doc.heightOfString(descriptionText, {
+    width: descriptionWidth,
+    fontSize: descriptionFontSize,
+    align: 'center',
+    lineGap: 2
+  }) > descriptionHeight
+) {
+  descriptionFontSize -= 0.5;
+}
+    // Draw the event description.
+    doc
+      .font('Times-Roman')
+      .fontSize(descriptionFontSize)
+      .fillColor('#222222')
+      .text(descriptionText, descriptionX, descriptionY, {
+        width: descriptionWidth,
+        height: descriptionHeight,
+        align: 'center',
+        lineGap: 2
+      });
+
+    // HOD designation and department code.
+if (!['cultural', 'sports'].includes(category) && !isCollegeWide) {
+  coverPlaceholder(205, 739, 270, 32);
+
+  if (hodPath && fs.existsSync(hodPath)) {
+    doc.font('Times-Bold')
+      .fontSize(10)
+      .fillColor('#222222')
+      .text('HEAD OF THE DEPARTMENT (HOD)', px(190), px(739), {
+        width: px(270),
+        align: 'center',
+        lineBreak: false
+      });
+
+    doc.font('Times-Bold')
+      .fontSize(10)
+      .text(departmentCode, px(205), px(755), {
+        width: px(270),
+        align: 'center'
+      });
+  } else {
+    drawField(department, 205, 739, 270, 32, {
+      font: 'Times-Roman',
+      fontSize: 9,
+      minFontSize: 7,
+      color: '#222222'
+    });
+  }
+}
+
+        // Certificate ID � positioned at the bottom-right.
+coverPlaceholder(968, 795, 195, 25);
+
+drawField(
+  `CERTIFICATE ID: ${cert.certificateId || ''}`,
+  968, 795, 195, 25,
+  {
+    font: 'Helvetica',
+    fontSize: 7,
+    minFontSize: 5,
+    color: '#222222'
+  }
+);
+
+
+    // Cultural and Sports: College Head signature.
+if (['cultural', 'sports'].includes(category)) {
+  if (fs.existsSync(collegeHeadPath)) {
+    doc.image(collegeHeadPath, px(192), px(674), {
+      fit: [px(230), px(42)],
+      align: 'center',
+      valign: 'center'
+    });
+  }
+
+  // Designation below the signature boundary.
+  doc.font('Times-Bold')
+    .fontSize(11)
+    .fillColor('#222222')
+    .text('Director', px(281), px(758), {
+      width: px(150),
+      align: 'left'
+    });
+
+  doc.font('Times-Roman')
+    .fontSize(9)
+    .fillColor('#222222')
+    .text('GSSSIETW, Mysuru', px(281), px(775), {
+      width: px(180),
+      align: 'left'
+    });
+} else {
+  // HOD signature and designation.
+  if (hodPath && fs.existsSync(hodPath)) {
+    doc.image(hodPath, px(250), px(660), {
+      fit: [px(190), px(48)],
+      align: 'center',
+      valign: 'center'
+    });
+
+
+  }
+}
+
+
+    // Principal signature for all events.
+if (fs.existsSync(principalPath)) {
+  doc.image(principalPath, px(760), px(674), {
+    fit: [px(205), px(38)],
+    align: 'center',
+    valign: 'center'
+  });
+}
+
+  } else {
+    // TECH TEMPLATE � coordinates based on original tech.jpeg
+
+    // Student name
+    coverPlaceholder(300, 383, 576, 66);
+    drawField(studentName, 300, 383, 576, 66, {
+      font: 'Times-Bold',
+      fontSize: 32,
+      minFontSize: 18,
+      color: '#172F4A'
+    });
+
+        // USN � cover the original placeholder completely.
+    coverPlaceholder(430, 454, 316, 54);
+
+    drawField(`USN: ${usn}`, 440, 464, 296, 34, {
+      font: 'Times-Roman',
+      fontSize: 17,
+      minFontSize: 12,
+      color: '#172F4A'
+    });
+
+    // Event name
+    coverPlaceholder(350, 528, 476, 34);
+    drawField(eventName, 350, 528, 476, 34, {
+      font: 'Times-Bold',
+      fontSize: 22,
+      minFontSize: 12,
+      color: '#172F4A'
+    });
+
+    // Event date only
+coverPlaceholder(200, 565, 776, 55);
+drawField(`on ${eventDate}`, 200, 565, 776, 55, {
+  font: 'Times-Roman',
+  fontSize: 13,
+  minFontSize: 10,
+  color: '#222222'
+});
+
+
+    // Event-specific certificate description.
+    const certificateDescription = (() => {
+      switch (category) {
+        case 'technical':
+        case 'hackathon':
+          return 'showcasing technical knowledge, innovation and problem-solving skills';
+
+        case 'cultural':
+          return 'celebrating creativity, artistic expression and cultural enthusiasm';
+
+        case 'workshop':
+          return 'providing hands-on learning and practical skill development';
+
+        case 'seminar':
+        case 'guest lecture':
+          return 'gaining valuable insights through knowledge-sharing and expert interaction';
+
+        case 'sports':
+          return 'demonstrating teamwork, discipline and sportsmanship';
+
+        default:
+          return 'participating with enthusiasm and contributing to the event';
+      }
+    })();
+
+    const categoryLabel = category
+      ? category.replace(/\b\w/g, char => char.toUpperCase())
+      : 'Special';
+
+    const collegeName =
+      'GSSS Institute of Engineering and Technology for Women';
+
+    const organizerText = isCollegeWide
+      ? `organized by ${collegeName}`
+      : `organized by the Department of ${department}, ${collegeName}`;
+
+        const descriptionText =
+      `This ${categoryLabel} event was ${organizerText}, ` +
+      `${certificateDescription}` +
+      (eventDate ? ` on ${eventDate}.` : '.');
+
+    // Use the existing space below the event name.
+    const descriptionX = px(200);
+    const descriptionY = px(565);
+    const descriptionWidth = px(776);
+    const descriptionHeight = px(90);
+
+    coverPlaceholder(200, 565, 776, 90);
+
+    let descriptionFontSize = 15;
+
+    doc.font('Times-Roman');
+
+    while (
+      descriptionFontSize > 11 &&
+      doc.heightOfString(descriptionText, {
+        width: descriptionWidth,
+        fontSize: descriptionFontSize,
+        align: 'center',
+        lineGap: 4
+      }) > descriptionHeight
+    ) {
+      descriptionFontSize -= 0.5;
+    }
+
+    doc
+      .font('Times-Roman')
+      .fontSize(descriptionFontSize)
+      .fillColor('#222222')
+      .text(descriptionText, descriptionX, descriptionY, {
+        width: descriptionWidth,
+        height: descriptionHeight,
+        align: 'center',
+        lineGap: 4
+      });
+
+
+    // Short department code below HOD heading.
+    coverPlaceholder(205, 746, 290, 27);
+    drawField(departmentCode, 205, 746, 290, 27, {
+      font: 'Times-Roman',
+      fontSize: 12,
+      minFontSize: 10,
+      color: '#222222'
+    });
+
+    // Certificate ID
+    coverPlaceholder(45, 802, 300, 26);
+    drawField(`Certificate ID: ${cert.certificateId || ''}`,
+      45, 802, 300, 26, {
+        font: 'Times-Roman',
+        fontSize: 10,
+        minFontSize: 8,
+        color: '#222222'
+      }
+    );
+
+    // HOD signature � only when an approved signature exists.
+    if (hodPath && fs.existsSync(hodPath)) {
+      doc.image(hodPath, px(205), px(660), {
+        fit: [px(205), px(48)],
+        align: 'center',
+        valign: 'center'
+      });
+    }
+
+    // Principal signature
+    if (fs.existsSync(principalPath)) {
+      doc.image(principalPath, px(760), px(660), {
+        fit: [px(205), px(48)],
+        align: 'center',
+        valign: 'center'
+      });
+    }
+  }
+
 
   doc.end();
 };
 
+
 /**
- * Generates Feedback Report PDF â€” official GSSSIETW letterhead
+ * Generates Feedback Report PDF — official GSSSIETW letterhead
  */
 const generateFeedbackReportPDF = (event, feedbacks, summary, res) => {
   const doc = new PDFDocument({ size: 'A4', margin: 0 });
