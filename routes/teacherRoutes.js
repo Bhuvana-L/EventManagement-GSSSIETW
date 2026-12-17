@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
+const path   = require('path');
+const fs     = require('fs');
 const QRCode = require('qrcode');
 const { protect, authorize } = require('../middleware/auth');
 const upload = require('../middleware/upload');
@@ -14,8 +16,27 @@ const { checkVenueConflict } = require('../utils/venueHelper');
 const { sendEmail } = require('../utils/emailService');
 const { createNotification } = require('../utils/notify');
 const { generateFeedbackReportPDF } = require('../utils/docGenerators');
+const { generateEventPoster, deleteGeneratedPoster, TEMPLATE_LIST } = require('../utils/posterGenerator');
+
+async function removePreviousEventPoster(eventId, previousPosterUrl, nextPosterUrl) {
+  if (!previousPosterUrl || previousPosterUrl === nextPosterUrl) return;
+  const stillReferenced = await Event.exists({
+    _id: { $ne: eventId },
+    posterUrl: previousPosterUrl
+  });
+  if (!stillReferenced) await deleteGeneratedPoster(previousPosterUrl);
+}
 
 router.use(protect, authorize('teacher'));
+
+const parseCoordinatorList = (value) => {
+  if (!value) return [];
+  const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+  if (!Array.isArray(parsed)) throw new Error('Invalid coordinator list.');
+  return parsed
+    .map(({ name, phone }) => ({ name: String(name || '').trim(), phone: String(phone || '').trim() }))
+    .filter(({ name, phone }) => name && phone);
+};
 
 // Teacher Dashboard Overview
 router.get('/overview', async (req, res) => {
@@ -132,7 +153,7 @@ router.get('/events', async (req, res) => {
 router.post('/events', upload.single('banner'), async (req, res) => {
   try {
     const {
-      title, description, category, department, eventDate, startTime, endTime,
+      title, description, category, subtitle, department, eventDate, startTime, endTime,
       venueId, organizerName, facultyCoordinator, coordinatorName, coordinatorPhone,
       registrationStartDate, registrationDeadline,
       maxParticipants, minParticipants,
@@ -140,6 +161,28 @@ router.post('/events', upload.single('banner'), async (req, res) => {
       eligibilityCriteria, rules,
       reportingTime, codeOfConduct, contactInfo, whatsappLink, status
     } = req.body;
+
+    let facultyCoordinators;
+    let studentCoordinators;
+    try {
+      facultyCoordinators = parseCoordinatorList(req.body.facultyCoordinatorsJson);
+      studentCoordinators = parseCoordinatorList(req.body.studentCoordinatorsJson);
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+    if (!facultyCoordinators.length || !studentCoordinators.length) {
+      return res.status(400).json({
+        success: false,
+        message: 'Add at least one faculty coordinator and one student coordinator.'
+      });
+    }
+
+    if (typeof description !== 'string' || description.trim().length > 160) {
+      return res.status(400).json({
+        success: false,
+        message: 'Event description must be 160 characters or fewer.'
+      });
+    }
 
     // Verify venue availability & automatically reserve venue if no booking exists yet
     const check = await checkVenueConflict({ venueId, bookingDate: eventDate, startTime, endTime });
@@ -164,15 +207,18 @@ router.post('/events', upload.single('banner'), async (req, res) => {
     const event = await Event.create({
       title, description,
       category: category || 'Technical',
+      subtitle: subtitle || '',
       department: department || req.user.department,
       eventDate, startTime, endTime,
       venue: venueId,
       venueBooking: booking._id,
       createdBy: req.user._id,
-      organizerName: organizerName || req.user.name,
-      facultyCoordinator: facultyCoordinator || req.user.name,
-      coordinatorName: coordinatorName || req.user.name,
-      coordinatorPhone: coordinatorPhone || '',
+      organizerName: facultyCoordinators[0].phone,
+      facultyCoordinator: facultyCoordinators[0].name,
+      coordinatorName: studentCoordinators[0].name,
+      coordinatorPhone: studentCoordinators[0].phone,
+      facultyCoordinators,
+      studentCoordinators,
       registrationStartDate, registrationDeadline,
       maxParticipants: Number(maxParticipants),
       minParticipants: Number(minParticipants) || 1,
@@ -199,6 +245,42 @@ router.post('/events', upload.single('banner'), async (req, res) => {
     booking.event = event._id;
     await booking.save();
 
+    // ── Generate poster in background (non-blocking) ──
+    const posterTemplateId = req.body.posterTemplateId || null;
+    generateEventPoster(
+      {
+        _id:              event._id,
+        title:            event.title,
+        description:      event.description,
+        category:         event.category,
+        subtitle:         event.subtitle,
+        department:       event.department,
+        eventDate:        event.eventDate,
+        startTime:        event.startTime,
+        endTime:          event.endTime,
+        venue:            req.body.venueName || '',
+        organizerName:    event.organizerName,
+        contactInfo:      event.contactInfo,
+        eligibilityCriteria: event.eligibilityCriteria,
+        facultyCoordinator: event.facultyCoordinator,
+        coordinatorName:  event.coordinatorName,
+        coordinatorPhone: event.coordinatorPhone,
+        facultyCoordinators: event.facultyCoordinators,
+        studentCoordinators: event.studentCoordinators,
+        registrationDeadline: event.registrationDeadline,
+        maxParticipants:  event.maxParticipants,
+        teamEvent:        event.teamEvent,
+        teamMinSize:      event.teamMinSize,
+        teamMaxSize:      event.teamMaxSize,
+      },
+      posterTemplateId
+    ).then(posterPath => {
+      const relPath = '/uploads/posters/' + path.basename(posterPath);
+      Event.findByIdAndUpdate(event._id, { posterUrl: relPath }).catch(() => {});
+    }).catch(err => {
+      console.error('[PosterGen] Failed:', err.message);
+    });
+
     res.status(201).json({ success: true, event });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -210,9 +292,40 @@ router.put('/events/:id', async (req, res) => {
   try {
     const event = await Event.findOne({ _id: req.params.id, createdBy: req.user._id });
     if (!event) return res.status(404).json({ success: false, message: 'Event not found' });
+    const previousPosterUrl = event.posterUrl;
+
+    if (req.body.description !== undefined &&
+        (typeof req.body.description !== 'string' || req.body.description.trim().length > 160)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Event description must be 160 characters or fewer.'
+      });
+    }
+
+    if (req.body.facultyCoordinatorsJson !== undefined ||
+        req.body.studentCoordinatorsJson !== undefined) {
+      try {
+        const facultyCoordinators = parseCoordinatorList(req.body.facultyCoordinatorsJson);
+        const studentCoordinators = parseCoordinatorList(req.body.studentCoordinatorsJson);
+        if (!facultyCoordinators.length || !studentCoordinators.length) {
+          return res.status(400).json({
+            success: false,
+            message: 'Add at least one faculty coordinator and one student coordinator.'
+          });
+        }
+        event.facultyCoordinators = facultyCoordinators;
+        event.studentCoordinators = studentCoordinators;
+        event.facultyCoordinator = facultyCoordinators[0].name;
+        event.organizerName = facultyCoordinators[0].phone;
+        event.coordinatorName = studentCoordinators[0].name;
+        event.coordinatorPhone = studentCoordinators[0].phone;
+      } catch (err) {
+        return res.status(400).json({ success: false, message: err.message });
+      }
+    }
 
     const updatableFields = [
-      'title', 'description', 'category', 'department', 'eventDate', 'startTime', 'endTime',
+      'title', 'description', 'category', 'subtitle', 'department', 'eventDate', 'startTime', 'endTime',
       'organizerName', 'facultyCoordinator', 'coordinatorName', 'coordinatorPhone',
       'registrationStartDate', 'registrationDeadline',
       'maxParticipants', 'minParticipants', 'teamEvent', 'teamMinSize', 'teamMaxSize',
@@ -224,12 +337,53 @@ router.put('/events/:id', async (req, res) => {
       if (req.body[field] !== undefined) event[field] = req.body[field];
     });
 
+    if (req.body.registrationFormFieldsJson !== undefined) {
+      try {
+        event.registrationFormFields = JSON.parse(req.body.registrationFormFieldsJson);
+      } catch (_) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid registration form fields.'
+        });
+      }
+    }
+
     if (req.body.status === 'Completed') {
       event.feedbackEnabled = true;
       event.attendanceActive = false;
     }
 
     await event.save();
+
+    const posterEvent = await Event.findById(event._id).populate('venue', 'name location');
+    const posterPath = await generateEventPoster({
+      _id: posterEvent._id,
+      title: posterEvent.title,
+      description: posterEvent.description,
+      category: posterEvent.category,
+      subtitle: posterEvent.subtitle,
+      department: posterEvent.department,
+      eventDate: posterEvent.eventDate,
+      startTime: posterEvent.startTime,
+      endTime: posterEvent.endTime,
+      venue: posterEvent.venue?.name || '',
+      organizerName: posterEvent.organizerName,
+      facultyCoordinator: posterEvent.facultyCoordinator,
+      coordinatorName: posterEvent.coordinatorName,
+      coordinatorPhone: posterEvent.coordinatorPhone,
+      facultyCoordinators: posterEvent.facultyCoordinators,
+      studentCoordinators: posterEvent.studentCoordinators,
+      registrationDeadline: posterEvent.registrationDeadline,
+      maxParticipants: posterEvent.maxParticipants,
+      teamEvent: posterEvent.teamEvent,
+      teamMinSize: posterEvent.teamMinSize,
+      teamMaxSize: posterEvent.teamMaxSize,
+      contactInfo: posterEvent.contactInfo,
+      eligibilityCriteria: posterEvent.eligibilityCriteria
+    });
+    posterEvent.posterUrl = '/uploads/posters/' + path.basename(posterPath);
+    await posterEvent.save();
+    await removePreviousEventPoster(posterEvent._id, previousPosterUrl, posterEvent.posterUrl);
 
     // If marked Completed, send feedback email & notifications to present participants
     if (req.body.status === 'Completed') {
@@ -696,6 +850,82 @@ router.get('/events/:id/detail', async (req, res) => {
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 });
 
+// ── List available poster templates ───────────────────────────────────────
+router.get('/poster-templates', (req, res) => {
+  res.json({ success: true, templates: TEMPLATE_LIST });
+});
+
+// ── Download generated poster ──────────────────────────────────────────────
+router.get('/events/:id/poster', async (req, res) => {
+  try {
+    const event = await Event.findOne({ _id: req.params.id, createdBy: req.user._id })
+      .populate('venue', 'name location');
+    if (!event) return res.status(404).json({ success: false, message: 'Event not found' });
+
+    if (event.posterUrl) {
+      const filePath = path.join(__dirname, '..', 'public', '..', event.posterUrl);
+      const absPath  = path.join(__dirname, '..', event.posterUrl.replace(/^\//, ''));
+      if (fs.existsSync(absPath)) {
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Content-Disposition',
+          `attachment; filename="poster_${event.title.replace(/[^a-z0-9]/gi,'_')}.png"`);
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        return res.sendFile(absPath);
+      }
+    }
+    res.status(404).json({ success: false, message: 'Poster not yet generated' });
+  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+});
+
+// ── Regenerate poster (choose different template) ─────────────────────────
+router.post('/events/:id/poster/regenerate', async (req, res) => {
+  try {
+    const event = await Event.findOne({ _id: req.params.id, createdBy: req.user._id })
+      .populate('venue', 'name location');
+    if (!event) return res.status(404).json({ success: false, message: 'Event not found' });
+    const previousPosterUrl = event.posterUrl;
+
+    const templateId = req.body.templateId || null;
+    const posterPath = await generateEventPoster(
+      {
+        _id:              event._id,
+        title:            event.title,
+        description:      event.description,
+        category:         event.category,
+        subtitle:         event.subtitle,
+        department:       event.department,
+        eventDate:        event.eventDate,
+        startTime:        event.startTime,
+        endTime:          event.endTime,
+        venue:            event.venue ? event.venue.name : '',
+        organizerName:    event.organizerName,
+        facultyCoordinator: event.facultyCoordinator,
+        coordinatorName:  event.coordinatorName,
+        coordinatorPhone: event.coordinatorPhone,
+        facultyCoordinators: event.facultyCoordinators,
+        studentCoordinators: event.studentCoordinators,
+        registrationDeadline: event.registrationDeadline,
+        maxParticipants:  event.maxParticipants,
+        teamEvent:        event.teamEvent,
+        teamMinSize:      event.teamMinSize,
+        teamMaxSize:      event.teamMaxSize,
+        contactInfo:      event.contactInfo,
+        eligibilityCriteria: event.eligibilityCriteria,
+      },
+      templateId
+    );
+    const relPath = '/uploads/posters/' + path.basename(posterPath);
+    event.posterUrl = relPath;
+    await event.save();
+    await removePreviousEventPoster(event._id, previousPosterUrl, relPath);
+    res.json({ success: true, posterUrl: relPath });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Poster generation failed: ' + err.message });
+  }
+});
+
 // Bulk Shortlist / Remove Shortlist
 router.put('/events/:id/registrations/bulk-shortlist', async (req, res) => {
   try {
@@ -764,7 +994,7 @@ router.get('/student-lookup', async (req, res) => {
   try {
     const { dept, year, search } = req.query;
 
-    // Build a single USN regex combining dept + year filters
+    // Build USN regex from dept + year filters
     const branchPart = dept ? dept : '[A-Z]{2}';
     let yyPart = '\\d{2}';
     if (year) {
@@ -777,7 +1007,6 @@ router.get('/student-lookup', async (req, res) => {
       query.usn = { $regex: new RegExp(`^4GW${yyPart}${branchPart}\\d+`, 'i') };
     }
 
-    // Name or USN text search
     if (search && search.trim()) {
       const searchRegex = { $regex: search.trim(), $options: 'i' };
       const searchClause = { $or: [{ fullName: searchRegex }, { usn: searchRegex }] };
@@ -786,52 +1015,55 @@ router.get('/student-lookup', async (req, res) => {
         : searchClause;
     }
 
-    // Require at least one filter
     if (!Object.keys(query).length) {
       return res.json({ success: true, students: [] });
     }
 
-    const Student  = require('../models/Student');
-    const RegModel = require('../models/Registration');
-    const AttModel = require('../models/Attendance');
+    const Student     = require('../models/Student');
+    const RegModel    = require('../models/Registration');
+    const AttModel    = require('../models/Attendance');
+    const CertModel   = require('../models/Certificate');
 
     const students = await Student.find(query)
       .select('fullName usn department semester email phone')
       .sort({ usn: 1 })
       .limit(150);
 
-    const result = await Promise.all(students.map(async (s) => {
-      const regs = await RegModel.find({ student: s._id })
-        .populate('event', 'title category eventDate startTime endTime status')
-        .sort({ createdAt: -1 });
+    const result = [];
 
-      const eventIds = regs.map(r => r.event?._id).filter(Boolean);
-      const attRecords = await AttModel.find({ student: s._id, event: { $in: eventIds } });
-      const attMap = {};
-      attRecords.forEach(a => { attMap[String(a.event)] = a.status === 'Present'; });
+    for (const s of students) {
+      // Only events where this student was marked Present
+      const attRecords = await AttModel.find({ student: s._id, status: 'Present' })
+        .populate('event', 'title category eventDate startTime endTime status');
 
-      // Parse pass-out year: 4GW24IS015 -> yy=24 -> passOut=2028
-      const usnMatch   = s.usn.match(/^4GW(\d{2})/i);
+      if (!attRecords.length) continue; // skip: no attendance at all
+
+      // Certificates earned by this student
+      const certs = await CertModel.find({ student: s._id });
+      const certEventIds = new Set(certs.map(c => String(c.event)));
+
+      // Build event list: only events where attended AND certificate issued
+      const events = attRecords
+        .filter(a => a.event && certEventIds.has(String(a.event._id)))
+        .map(a => ({
+          title:       a.event.title,
+          category:    a.event.category,
+          eventDate:   a.event.eventDate,
+          startTime:   a.event.startTime,
+          endTime:     a.event.endTime,
+          eventStatus: a.event.status,
+          attended:    true,
+          certificate: true
+        }));
+
+      if (!events.length) continue; // skip: attended but no certificate yet
+
+      const usnMatch    = s.usn.match(/^4GW(\d{2})/i);
       const passOutYear = usnMatch ? (2000 + parseInt(usnMatch[1])) + 4 : null;
-
-      // Parse branch code
       const branchMatch = s.usn.match(/^4GW\d{2}([A-Z]+)\d+/i);
       const branchCode  = branchMatch ? branchMatch[1].toUpperCase() : '';
 
-      const events = regs
-        .filter(r => r.event)
-        .map(r => ({
-          title:              r.event.title,
-          category:           r.event.category,
-          eventDate:          r.event.eventDate,
-          startTime:          r.event.startTime,
-          endTime:            r.event.endTime,
-          eventStatus:        r.event.status,
-          registrationStatus: r.status,
-          attended:           attMap[String(r.event._id)] || false
-        }));
-
-      return {
+      result.push({
         fullName:    s.fullName,
         usn:         s.usn,
         department:  s.department,
@@ -840,8 +1072,8 @@ router.get('/student-lookup', async (req, res) => {
         email:       s.email,
         passOutYear,
         events
-      };
-    }));
+      });
+    }
 
     res.json({ success: true, students: result });
   } catch (err) {

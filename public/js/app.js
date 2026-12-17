@@ -20,6 +20,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (inp.type === 'password') { inp.type = 'text'; icon.className = 'bi bi-eye-slash'; }
     else                          { inp.type = 'password'; icon.className = 'bi bi-eye'; }
   });
+  document.querySelectorAll('[data-coordinator-list] input').forEach(el => {
+    el.addEventListener('input', debounce(_liveUpdatePoster, 500));
+  });
 
   if (authToken && currentRole && currentUser) {
     initDashboard();
@@ -615,145 +618,142 @@ async function toggleTeacherStatus(id, isActive) {
   } catch (err) { showToast(err.message, 'danger'); }
 }
 
+// ---- SHARED VENUE BLOCK BUILDER ----
+// ---- SHARED VENUE BLOCK BUILDER (admin: delete btn, teacher: book btn) ----
+function buildVenueBlocks(venues, mode, idPrefix) {
+  const BLOCK_LABELS  = { A:'Block A', B:'Block B', D:'Block D – B.S. Pandit Memorial', '':'Other' };
+  const BLOCK_COLORS  = { A:'#7B1FA2', B:'#1565C0', D:'#2E7D32', '':'#546E7A' };
+  const FLOOR_ORDER   = ['Ground Floor','1st Floor','2nd Floor','3rd Floor'];
+
+  const isSpecial = (v) => {
+    const n = (v.name + ' ' + (v.description||'')).toLowerCase();
+    if (n.includes('auditorium'))   return { label:'Auditorium',   icon:'bi-camera-video', color:'#B71C1C', bg:'#FFF3F3' };
+    if (n.includes('seminar hall')) return { label:'Seminar Hall', icon:'bi-people',       color:'#1565C0', bg:'#E8F0FE' };
+    return null;
+  };
+
+  const blocks = {};
+  venues.forEach(v => {
+    const b = v.block || ''; const f = v.floor || 'Other';
+    if (!blocks[b]) blocks[b] = {};
+    if (!blocks[b][f]) blocks[b][f] = [];
+    blocks[b][f].push(v);
+  });
+
+  const keyVenues = venues.filter(v => isSpecial(v));
+  const keyStrip  = keyVenues.length ? `
+    <div class="mb-4 p-3 rounded-3" style="background:#F8F4FF;border:1px solid #E8D5F5;">
+      <div class="mb-2" style="font-size:0.72rem;font-weight:700;letter-spacing:0.08em;color:var(--primary-dark);text-transform:uppercase;">
+        <i class="bi bi-star-fill me-1" style="color:#F57F17;"></i>Key Venues
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        ${keyVenues.map(v => {
+          const sp = isSpecial(v);
+          const click = mode === 'teacher' ? `onclick="openVenueBookingFromView('${v._id}','${v.name.replace(/'/g,'').replace(/"/g,'')}')" style="cursor:pointer;"` : '';
+          return `<div class="d-flex align-items-center gap-2 px-3 py-2 rounded-2" ${click}
+                       style="background:${sp.bg};border:1px solid ${sp.color}33;">
+                    <i class="bi ${sp.icon}" style="color:${sp.color};font-size:0.9rem;"></i>
+                    <div>
+                      <div style="font-size:0.8rem;font-weight:600;color:${sp.color};">${v.name.replace(/^[A-Z0-9]-[\w]+\s*[?-]\s*/,'') || v.name}</div>
+                      <div style="font-size:0.68rem;color:#9E9E9E;">${v.block ? 'Block '+v.block+', '+v.floor : v.location}</div>
+                    </div>
+                    ${mode === 'teacher' ? `<i class="bi bi-calendar-plus ms-1" style="color:${sp.color};font-size:0.78rem;"></i>` : ''}
+                  </div>`;
+        }).join('')}
+      </div>
+    </div>` : '';
+
+  const blockKeys  = Object.keys(blocks).sort();
+  const blocksHTML = blockKeys.map((b, bi) => {
+    const bColor    = BLOCK_COLORS[b] || '#546E7A';
+    const floors    = blocks[b];
+    const floorKeys = FLOOR_ORDER.filter(f => floors[f]).concat(Object.keys(floors).filter(f => !FLOOR_ORDER.includes(f)));
+    const total     = Object.values(floors).reduce((s, a) => s + a.length, 0);
+
+    const floorsHTML = floorKeys.map(f => {
+      const rooms = floors[f];
+      return `<div class="mb-3">
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <span class="badge" style="background:${bColor}18;color:${bColor};font-size:0.7rem;font-weight:600;">${f}</span>
+          <span style="font-size:0.7rem;color:#BDBDBD;">${rooms.length} rooms</span>
+        </div>
+        <div class="row g-2">
+          ${rooms.map(v => {
+            const sp    = isSpecial(v);
+            const avail = v.isAvailable;
+            const label = v.name.replace(/^[A-Z0-9]-[\w]+\s*[?-]\s*/,'') || v.name;
+            const actionBtn = mode === 'teacher'
+              ? `<button class="btn btn-sm w-100 mt-2 fw-semibold"
+                   style="background:${bColor}12;border:1px solid ${bColor}35;color:${bColor};font-size:0.73rem;padding:4px 0;"
+                   onclick="openVenueBookingFromView('${v._id}','${v.name.replace(/'/g,'').replace(/"/g,'')}')">
+                   <i class="bi bi-calendar-plus me-1"></i>Book
+                 </button>`
+              : `<button class="btn btn-sm p-0 text-muted" title="Delete" onclick="deleteVenue('${v._id}')">
+                   <i class="bi bi-trash" style="font-size:0.72rem;"></i>
+                 </button>`;
+            return `<div class="col-6 col-md-4 col-xl-3">
+              <div class="p-2 rounded-2 h-100 d-flex flex-column"
+                   style="border:${sp ? '1.5px solid '+sp.color+'33' : '1px solid #EEEEEE'};background:${sp ? sp.bg : '#FFFFFF'};">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <span style="font-size:0.82rem;font-weight:700;color:${bColor};">${v.code}</span>
+                  <div class="d-flex align-items-center gap-1">
+                    <span style="font-size:0.6rem;padding:2px 6px;border-radius:4px;background:${avail?'#E8F5E9':'#FFEBEE'};color:${avail?'#2E7D32':'#C62828'};font-weight:600;">${avail?'Free':'Busy'}</span>
+                    ${mode === 'admin' ? actionBtn : ''}
+                  </div>
+                </div>
+                <div style="font-size:0.76rem;color:#546E7A;line-height:1.3;flex:1;">${label}</div>
+                ${v.facilities && v.facilities.length ? `<div style="font-size:0.65rem;color:#BDBDBD;margin-top:3px;">${v.facilities.slice(0,2).join(' · ')}</div>` : ''}
+                ${mode === 'teacher' ? actionBtn : ''}
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+    }).join('');
+
+    return `<div class="mb-4 rounded-3 overflow-hidden" style="border:1px solid ${bColor}30;">
+      <div class="d-flex align-items-center justify-content-between px-3 py-2"
+           style="background:${bColor}10;cursor:pointer;border-bottom:1px solid ${bColor}20;"
+           onclick="toggleBlock('${idPrefix}-${bi}')">
+        <span style="font-size:0.88rem;font-weight:700;color:${bColor};">
+          <i class="bi bi-building me-2" style="font-size:0.8rem;"></i>${BLOCK_LABELS[b] || 'Block '+b}
+        </span>
+        <div class="d-flex align-items-center gap-2">
+          <span class="badge" style="background:${bColor};font-size:0.68rem;">${total}</span>
+          <i class="bi bi-chevron-down" id="${idPrefix}-${bi}-icon" style="font-size:0.72rem;color:${bColor};transition:transform 0.2s;"></i>
+        </div>
+      </div>
+      <div id="${idPrefix}-${bi}" class="p-3">${floorsHTML}</div>
+    </div>`;
+  }).join('');
+
+  return keyStrip + blocksHTML;
+}
 async function renderAdminVenues(area) {
   try {
     const { venues } = await apiFetch('/api/admin/venues');
-
-    // Determine special venue types for highlighting
-    const isSpecial = (v) => {
-      const n = (v.name + ' ' + v.description).toLowerCase();
-      if (n.includes('auditorium'))   return { type: 'auditorium',   color: '#E53935', bg: '#FFEBEE', icon: 'bi-camera-video-fill' };
-      if (n.includes('seminar hall')) return { type: 'seminar hall', color: '#1565C0', bg: '#E3F2FD', icon: 'bi-people-fill' };
-      return null;
-    };
-
-    // Group by block → floor
-    const blocks = {};
-    const BLOCK_LABELS = { A:'Block A – GSSS', B:'Block B – GSSS', D:'Block D – Prof. B.S. Pandit Memorial Block', '':'Other / Standalone' };
-    const FLOOR_ORDER  = ['Ground Floor','1st Floor','2nd Floor','3rd Floor'];
-
-    venues.forEach(v => {
-      const b = v.block || '';
-      const f = v.floor || 'Other';
-      if (!blocks[b]) blocks[b] = {};
-      if (!blocks[b][f]) blocks[b][f] = [];
-      blocks[b][f].push(v);
-    });
-
-    // Collect all auditoriums & seminar halls for the top highlights
-    const highlights = venues.filter(v => isSpecial(v));
-
-    const blockKeys = Object.keys(blocks).sort();
-
-    const blockHTML = blockKeys.map((b, bi) => {
-      const floors = blocks[b];
-      const floorKeys = FLOOR_ORDER.filter(f => floors[f]).concat(
-        Object.keys(floors).filter(f => !FLOOR_ORDER.includes(f))
-      );
-      const totalInBlock = Object.values(floors).reduce((s, arr) => s + arr.length, 0);
-
-      const floorsHTML = floorKeys.map(f => {
-        const rooms = floors[f];
-        return `
-          <div class="mb-3">
-            <div class="d-flex align-items-center gap-2 mb-2">
-              <span class="badge bg-secondary" style="font-size:0.7rem;">${f}</span>
-              <span class="text-muted" style="font-size:0.73rem;">${rooms.length} room${rooms.length>1?'s':''}</span>
-            </div>
-            <div class="row g-2">
-              ${rooms.map(v => {
-                const sp = isSpecial(v);
-                const cardBg    = sp ? sp.bg       : '#FAFAFA';
-                const codColor  = sp ? sp.color    : 'var(--primary-dark)';
-                const border    = sp ? `2px solid ${sp.color}` : '1px solid #E8D5F5';
-                const badge     = sp ? `<span class="badge ms-1" style="background:${sp.color};font-size:0.6rem;"><i class="bi ${sp.icon} me-1"></i>${sp.type}</span>` : '';
-                return `
-                  <div class="col-md-6 col-xl-4">
-                    <div class="rounded-2 p-2" style="border:${border};background:${cardBg};">
-                      <div class="d-flex justify-content-between align-items-start">
-                        <div>
-                          <span class="fw-bold" style="font-size:0.88rem;color:${codColor};">${v.code}</span>
-                          ${badge}
-                          <span class="badge ms-1 ${v.isAvailable?'bg-success':'bg-danger'} bg-opacity-10"
-                                style="font-size:0.6rem;color:${v.isAvailable?'#2E7D32':'#B71C1C'};">
-                            ${v.isAvailable ? '● On' : '● Off'}
-                          </span>
-                        </div>
-                        <button class="btn btn-sm btn-link text-danger p-0" onclick="deleteVenue('${v._id}')" title="Delete">
-                          <i class="bi bi-trash" style="font-size:0.78rem;"></i>
-                        </button>
-                      </div>
-                      <div style="font-size:0.78rem;color:#546E7A;margin-top:3px;line-height:1.3;">
-                        ${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}
-                      </div>
-                      ${v.facilities.length ? `<div class="mt-1" style="font-size:0.68rem;color:#9E9E9E;">${v.facilities.slice(0,3).join(' · ')}</div>` : ''}
-                    </div>
-                  </div>`;
-              }).join('')}
-            </div>
-          </div>`;
-      }).join('');
-
-      return `
-        <div class="mb-3 border rounded-3 overflow-hidden" style="border-color:#E8D5F5!important;">
-          <div class="d-flex align-items-center justify-content-between px-3 py-2"
-               style="background:#EDE7F6;cursor:pointer;" onclick="toggleBlock('blk-${bi}')">
-            <div class="fw-bold" style="color:var(--primary-dark);font-size:0.92rem;">
-              <i class="bi bi-building me-2"></i>${BLOCK_LABELS[b] || ('Block ' + b)}
-            </div>
-            <div class="d-flex align-items-center gap-2">
-              <span class="badge" style="background:var(--primary);font-size:0.7rem;">${totalInBlock} rooms</span>
-              <i class="bi bi-chevron-down" id="blk-${bi}-icon" style="font-size:0.78rem;transition:transform 0.2s;"></i>
-            </div>
-          </div>
-          <div id="blk-${bi}" class="p-3" style="display:block;">${floorsHTML}</div>
-        </div>`;
-    }).join('');
-
     area.innerHTML = `
       <div class="panel-card">
-        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-          <div class="panel-card-title mb-0"><i class="bi bi-building"></i>Campus Venues (${venues.length})</div>
+        <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
+          <div class="panel-card-title mb-0"><i class="bi bi-building"></i>Campus Venues <span class="text-muted fw-normal" style="font-size:0.82rem;">(${venues.length})</span></div>
           <div class="d-flex gap-2 flex-wrap">
-            <button class="btn btn-outline-danger btn-sm" onclick="deleteOldVenues()">
-              <i class="bi bi-trash me-1"></i>Remove Old Venues
+            <button class="btn btn-sm btn-outline-danger" onclick="deleteOldVenues()">
+              <i class="bi bi-trash me-1"></i>Remove Old
             </button>
-            <button class="btn btn-outline-secondary btn-sm" onclick="seedVenues()">
-              <i class="bi bi-database-add me-1"></i>Load All Rooms
+            <button class="btn btn-sm btn-outline-secondary" onclick="seedVenues()">
+              <i class="bi bi-database-add me-1"></i>Load Rooms
             </button>
-            <button class="btn btn-primary btn-sm" onclick="showAddVenueModal()">
-              <i class="bi bi-plus-lg me-1"></i>Add Room
+            <button class="btn btn-sm btn-primary" onclick="showAddVenueModal()">
+              <i class="bi bi-plus me-1"></i>Add
             </button>
           </div>
         </div>
-
-        ${highlights.length ? `
-        <div class="mb-3 p-3 rounded-3" style="background:#FFF8E1;border:1.5px solid #FFD54F;">
-          <div class="fw-bold mb-2" style="font-size:0.85rem;color:#E65100;">
-            <i class="bi bi-star-fill me-2" style="color:#FFA000;"></i>Key Venues — Auditoriums &amp; Seminar Halls
-          </div>
-          <div class="d-flex flex-wrap gap-2">
-            ${highlights.map(v => {
-              const sp = isSpecial(v);
-              return `<span class="badge px-3 py-2" style="background:${sp.bg};color:${sp.color};border:1.5px solid ${sp.color};font-size:0.8rem;font-weight:600;">
-                <i class="bi ${sp.icon} me-1"></i>${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}
-                <span class="ms-1" style="font-weight:400;font-size:0.72rem;">${v.block ? '(Block '+v.block+', '+v.floor+')' : ''}</span>
-              </span>`;
-            }).join('')}
-          </div>
-        </div>` : ''}
-
-        ${venues.length ? blockHTML : `
-          <div class="text-center py-4">
-            ${emptyState('bi-building', 'No venues yet.')}
-            <button class="btn btn-primary mt-2" onclick="seedVenues()">
-              <i class="bi bi-database-add me-1"></i>Load All GSSSIETW Rooms
-            </button>
-          </div>`}
+        ${venues.length
+          ? buildVenueBlocks(venues, 'admin', 'adm')
+          : emptyState('bi-building', 'No venues yet. Click Load Rooms to seed all GSSSIETW rooms.')}
       </div>`;
   } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
 }
-
 function toggleBlock(id) {
   const el   = document.getElementById(id);
   const icon = document.getElementById(id + '-icon');
@@ -1077,131 +1077,18 @@ async function renderTeacherOverview(area) {
   } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
 }
 
-// ---- TEACHER: VIEW ALL VENUES (Block / Floor accordion) ----
+// ---- TEACHER: VIEW ALL VENUES ----
 async function renderTeacherViewVenues(area) {
   area.innerHTML = loadingHTML();
   try {
     const { venues } = await apiFetch('/api/teacher/venues');
-
-    const isSpecial = (v) => {
-      const n = (v.name + ' ' + (v.description || '')).toLowerCase();
-      if (n.includes('auditorium'))   return { type:'Auditorium',   color:'#E53935', bg:'#FFEBEE', icon:'bi-camera-video-fill' };
-      if (n.includes('seminar hall')) return { type:'Seminar Hall', color:'#1565C0', bg:'#E3F2FD', icon:'bi-people-fill' };
-      return null;
-    };
-
-    const BLOCK_LABELS = { A:'Block A', B:'Block B', D:'Block D (B.S. Pandit Memorial)', '':'Other' };
-    const FLOOR_ORDER  = ['Ground Floor','1st Floor','2nd Floor','3rd Floor'];
-
-    const blocks = {};
-    venues.forEach(v => {
-      const b = v.block || '';
-      const f = v.floor || 'Other';
-      if (!blocks[b]) blocks[b] = {};
-      if (!blocks[b][f]) blocks[b][f] = [];
-      blocks[b][f].push(v);
-    });
-
-    const highlights = venues.filter(v => isSpecial(v));
-
-    const blockKeys = Object.keys(blocks).sort();
-    const blockHTML = blockKeys.map((b, bi) => {
-      const floors = blocks[b];
-      const floorKeys = FLOOR_ORDER.filter(f => floors[f]).concat(
-        Object.keys(floors).filter(f => !FLOOR_ORDER.includes(f))
-      );
-      const total = Object.values(floors).reduce((s, a) => s + a.length, 0);
-
-      const floorsHTML = floorKeys.map(f => {
-        const rooms = floors[f];
-        return `
-          <div class="mb-3">
-            <div class="d-flex align-items-center gap-2 mb-2">
-              <span class="badge bg-secondary" style="font-size:0.7rem;">${f}</span>
-              <span class="text-muted" style="font-size:0.72rem;">${rooms.length} room${rooms.length>1?'s':''}</span>
-            </div>
-            <div class="row g-2">
-              ${rooms.map(v => {
-                const sp = isSpecial(v);
-                const cardBg   = sp ? sp.bg    : '#FAFAFA';
-                const border   = sp ? `2px solid ${sp.color}` : '1px solid #E8D5F5';
-                const badge    = sp ? `<span class="badge ms-1" style="background:${sp.color};font-size:0.6rem;"><i class="bi ${sp.icon} me-1"></i>${sp.type}</span>` : '';
-                const avail    = v.isAvailable;
-                return `
-                  <div class="col-md-6 col-xl-4">
-                    <div class="rounded-2 p-2 h-100 d-flex flex-column" style="border:${border};background:${cardBg};">
-                      <div class="d-flex justify-content-between align-items-start mb-1">
-                        <div>
-                          <span class="fw-bold" style="font-size:0.88rem;color:${sp ? sp.color : 'var(--primary-dark)'};">${v.code}</span>
-                          ${badge}
-                        </div>
-                        <span class="badge ${avail?'bg-success':'bg-danger'} bg-opacity-15"
-                              style="font-size:0.6rem;color:${avail?'#2E7D32':'#B71C1C'};">
-                          ${avail ? '● Available' : '● Unavailable'}
-                        </span>
-                      </div>
-                      <div style="font-size:0.78rem;color:#37474F;line-height:1.3;flex:1;">
-                        ${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}
-                      </div>
-                      ${v.facilities && v.facilities.length ? `<div style="font-size:0.68rem;color:#9E9E9E;margin-top:3px;">${v.facilities.slice(0,3).join(' · ')}</div>` : ''}
-                      <button class="btn btn-sm btn-primary mt-2 w-100 fw-semibold"
-                              style="font-size:0.78rem;"
-                              onclick="openVenueBookingFromView('${v._id}','${v.name.replace(/'/g,'').replace(/"/g,'')}')">
-                        <i class="bi bi-calendar-plus me-1"></i>Book this Room
-                      </button>
-                    </div>
-                  </div>`;
-              }).join('')}
-            </div>
-          </div>`;
-      }).join('');
-
-      return `
-        <div class="mb-3 border rounded-3 overflow-hidden" style="border-color:#E8D5F5!important;">
-          <div class="d-flex align-items-center justify-content-between px-3 py-2"
-               style="background:#EDE7F6;cursor:pointer;" onclick="toggleBlock('tv-blk-${bi}')">
-            <div class="fw-bold" style="color:var(--primary-dark);font-size:0.92rem;">
-              <i class="bi bi-building me-2"></i>${BLOCK_LABELS[b] || ('Block ' + b)}
-            </div>
-            <div class="d-flex align-items-center gap-2">
-              <span class="badge" style="background:var(--primary);font-size:0.7rem;">${total} rooms</span>
-              <i class="bi bi-chevron-down" id="tv-blk-${bi}-icon" style="font-size:0.78rem;transition:transform 0.2s;"></i>
-            </div>
-          </div>
-          <div id="tv-blk-${bi}" class="p-3" style="display:block;">${floorsHTML}</div>
-        </div>`;
-    }).join('');
-
     area.innerHTML = `
       <div class="panel-card">
-        <div class="panel-card-title"><i class="bi bi-building-check"></i>All Campus Venues</div>
-
-        ${highlights.length ? `
-        <div class="mb-3 p-3 rounded-3" style="background:#FFF8E1;border:1.5px solid #FFD54F;">
-          <div class="fw-bold mb-2" style="font-size:0.85rem;color:#E65100;">
-            <i class="bi bi-star-fill me-2" style="color:#FFA000;"></i>Key Venues — Auditoriums &amp; Seminar Halls
-          </div>
-          <div class="d-flex flex-wrap gap-2">
-            ${highlights.map(v => {
-              const sp = isSpecial(v);
-              return `
-                <div class="d-flex align-items-center gap-2 px-3 py-2 rounded-2"
-                     style="background:${sp.bg};border:1.5px solid ${sp.color};cursor:pointer;"
-                     onclick="openVenueBookingFromView('${v._id}','${v.name.replace(/'/g,'').replace(/"/g,'')}')">
-                  <i class="bi ${sp.icon}" style="color:${sp.color};font-size:1rem;"></i>
-                  <div>
-                    <div class="fw-bold" style="color:${sp.color};font-size:0.82rem;">${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}</div>
-                    <div style="font-size:0.68rem;color:#546E7A;">${v.block ? 'Block '+v.block+', '+v.floor : v.location}</div>
-                  </div>
-                  <i class="bi bi-calendar-plus ms-1" style="color:${sp.color};font-size:0.85rem;"></i>
-                </div>`;
-            }).join('')}
-          </div>
-        </div>` : ''}
-
-        ${blockHTML}
+        <div class="panel-card-title mb-4"><i class="bi bi-building-check"></i>All Campus Venues</div>
+        ${venues.length
+          ? buildVenueBlocks(venues, 'teacher', 'tv')
+          : emptyState('bi-building', 'No venues available.')}
       </div>`;
-
   } catch(err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
 }
 
@@ -1623,14 +1510,17 @@ async function renderTeacherCreateEvent(area) {
           </div>
 
           <div class="gform-card">
-            <label class="gform-label">Event Description <span class="required-star">*</span></label>
-            <textarea class="gform-textarea" name="description" placeholder="Describe the event objectives, highlights, and what participants will gain..." required></textarea>
+            <label class="gform-label">Poster Subtitle <span class="required-star">*</span></label>
+            <input class="gform-input" name="subtitle" placeholder="e.g. Innovate • Code • Create" required />
+            <div class="form-text">Displayed in the second poster box.</div>
           </div>
 
           <div class="gform-card">
-            <label class="gform-label">Event Banner Image <span class="optional-tag">(optional)</span></label>
-            <input type="file" class="form-control mt-1" name="banner" accept="image/*" style="font-size:0.85rem;" />
-            <div class="form-text">Recommended: 1200×400px. Used in the auto-generated event poster.</div>
+            <label class="gform-label">Event Description <span class="required-star">*</span></label>
+            <textarea class="gform-textarea" name="description" maxlength="160"
+              oninput="updatePosterDescriptionCount(this)"
+              placeholder="Describe the event objectives, highlights, and what participants will gain..." required></textarea>
+            <div class="form-text text-end"><span data-poster-description-count>0</span>/160 characters</div>
           </div>
 
           <!-- ==== SECTION 2: SCHEDULE & VENUE ==== -->
@@ -1678,31 +1568,16 @@ async function renderTeacherCreateEvent(area) {
 
           <!-- ==== SECTION 3: COORDINATORS ==== -->
           <div class="gform-section">
-            <div class="gform-section-title"><i class="bi bi-person-badge me-2"></i>Organizer &amp; Coordinator Details</div>
+            <div class="gform-section-title"><i class="bi bi-person-badge me-2"></i>Coordinator Details</div>
           </div>
 
           <div class="gform-card">
-            <label class="gform-label">Organizer / Club Name <span class="required-star">*</span></label>
-            <input class="gform-input" name="organizerName" value="${currentUser.name} / GSSSIETW" required />
+            <label class="gform-label">Department <span class="required-star">*</span></label>
+            <input class="gform-input" name="department" value="${currentUser.department || ''}" placeholder="e.g. Information Science and Engineering" required />
           </div>
 
-          <div class="gform-card">
-            <label class="gform-label">Faculty Coordinator <span class="required-star">*</span></label>
-            <input class="gform-input" name="facultyCoordinator" value="${currentUser.name}" required />
-          </div>
-
-          <div class="gform-card">
-            <div class="row g-3">
-              <div class="col-md-6">
-                <label class="gform-label">Student Coordinator Name <span class="required-star">*</span></label>
-                <input class="gform-input" name="coordinatorName" placeholder="Student coordinator full name" required />
-              </div>
-              <div class="col-md-6">
-                <label class="gform-label">Student Coordinator Phone <span class="required-star">*</span></label>
-                <input class="gform-input" name="coordinatorPhone" placeholder="10-digit phone number" required />
-              </div>
-            </div>
-          </div>
+          ${coordinatorRows('faculty', [{ name: currentUser.name, phone: '' }])}
+          ${coordinatorRows('student', [{ name: '', phone: '' }])}
 
           <div class="gform-card">
             <label class="gform-label">Contact Email <span class="required-star">*</span></label>
@@ -1719,11 +1594,6 @@ async function renderTeacherCreateEvent(area) {
               <div class="col-6">
                 <label class="gform-label">Maximum Participants <span class="required-star">*</span></label>
                 <input type="number" class="gform-input" name="maxParticipants" value="100" min="1" required />
-              </div>
-              <div class="col-6">
-                <label class="gform-label">Minimum Participants <span class="optional-tag">(optional)</span></label>
-                <input type="number" class="gform-input" name="minParticipants" value="1" min="1" />
-                <div class="form-text" style="font-size:0.72rem;">Event proceeds only if this many register.</div>
               </div>
             </div>
           </div>
@@ -1821,6 +1691,56 @@ async function renderTeacherCreateEvent(area) {
             </div>
           </div>
 
+          <!-- ==== SECTION 8: POSTER PREVIEW ==== -->
+          <div class="gform-section">
+            <div class="gform-section-title"><i class="bi bi-image me-2"></i>Event Poster</div>
+            <div class="gform-section-sub">
+              Your poster is generated automatically from your event details.
+            </div>
+          </div>
+
+          <div class="gform-card" style="padding-bottom:20px;">
+            <div id="posterPreviewArea">
+              <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                <div style="font-size:0.9rem;font-weight:700;color:var(--primary-dark);">
+                  <i class="bi bi-eye me-1"></i>Poster Preview
+                  <span style="font-size:0.72rem;font-weight:500;color:#888;margin-left:8px;">
+                    (updates as you fill the form)
+                  </span>
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                  <button type="button" class="btn btn-sm btn-outline-primary" onclick="previewCurrentPoster()">
+                    <i class="bi bi-zoom-in me-1"></i>Preview
+                  </button>
+                  <button type="button" class="btn btn-sm btn-primary" onclick="downloadPoster()">
+                    <i class="bi bi-download me-1"></i>Download PNG
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-danger" onclick="downloadPosterPDF_ui()">
+                    <i class="bi bi-file-pdf me-1"></i>Download PDF
+                  </button>
+                </div>
+              </div>
+              <!-- Loading overlay -->
+              <div style="position:relative;">
+                <div id="posterLoadingSpinner"
+                     style="display:none;position:absolute;inset:0;z-index:10;
+                            align-items:center;justify-content:center;flex-direction:column;
+                            background:rgba(255,255,255,0.65);border-radius:12px;">
+                  <div class="spinner-border text-primary" style="width:2.5rem;height:2.5rem;"></div>
+                  <div style="margin-top:10px;font-size:0.8rem;color:#555;font-weight:600;">
+                    Generating poster…
+                  </div>
+                </div>
+                <div id="posterCanvasWrap" style="display:flex;justify-content:center;transition:opacity 0.2s;">
+                  <canvas id="posterCanvas"
+                    style="max-width:100%;border-radius:12px;
+                           box-shadow:0 4px 24px rgba(74,20,140,0.18);display:block;">
+                  </canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Submit -->
           <div class="gform-actions">
             <button type="submit" class="btn btn-primary fw-semibold px-4">
@@ -1836,6 +1756,14 @@ async function renderTeacherCreateEvent(area) {
     // Render the inline form builder
     renderInlineFormBuilder();
 
+    // Init the dynamic poster generator
+    renderPosterTemplatePicker();
+
+    // Live-update the poster from all event fields.
+    const createForm = document.getElementById('createEventForm');
+    createForm.addEventListener('input', debounce(_liveUpdatePoster, 500));
+    createForm.addEventListener('change', debounce(_liveUpdatePoster, 100));
+
     // Form submit
     document.getElementById('createEventForm').onsubmit = async (e) => {
       e.preventDefault();
@@ -1844,8 +1772,18 @@ async function renderTeacherCreateEvent(area) {
       btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Creating Event...';
       try {
         const fd = new FormData(e.target);
+        fd.append('facultyCoordinatorsJson', JSON.stringify(collectCoordinatorRows('faculty', e.target)));
+        fd.append('studentCoordinatorsJson', JSON.stringify(collectCoordinatorRows('student', e.target)));
         // Attach the registration form fields as JSON
         fd.append('registrationFormFieldsJson', JSON.stringify(window._gfbFields || []));
+        // Pass venue name + selected poster template for server-side generation
+        const venueEl = document.querySelector('#createEventForm [name="venueId"]');
+        if (venueEl && venueEl.selectedIndex >= 0) {
+          fd.append('venueName', (venueEl.options[venueEl.selectedIndex]?.text || '').split('–')[0].trim());
+        }
+        if (window._selectedPosterTemplate) {
+          fd.append('posterTemplateId', window._selectedPosterTemplate);
+        }
         const r = await apiFetch('/api/teacher/events', { method: 'POST', body: fd });
         showToast('Event created! Poster, Rules (PDF & DOCX), and QR Code generated.', 'success');
         const evBtn = document.querySelector('[data-section="teacher-events"]');
@@ -1887,9 +1825,101 @@ function toggleTeamFields(isTeam) {
 }
 
 // --€--€ EDIT EVENT – Google Form Style --€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€--€
+function updatePosterDescriptionCount(textarea) {
+  const counter = textarea.parentElement.querySelector('[data-poster-description-count]');
+  if (counter) counter.textContent = textarea.value.length;
+}
+
+function coordinatorRows(type, coordinators) {
+  const label = type === 'faculty' ? 'Faculty' : 'Student';
+  const items = coordinators.length ? coordinators : [{ name: '', phone: '' }];
+  return `
+    <div class="gform-card" data-coordinator-list="${type}">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <label class="gform-label mb-0">${label} Coordinators</label>
+        <button type="button" class="btn btn-sm btn-outline-primary"
+          onclick="addCoordinatorRow('${type}')">
+          <i class="bi bi-plus-lg me-1"></i>Add ${label} Coordinator
+        </button>
+      </div>
+      <div data-coordinator-rows>
+        ${items.map(item => `
+          <div class="row g-2 mb-2" data-coordinator-row>
+            <div class="col-md-5">
+              <input class="gform-input" data-coordinator-name
+                value="${item.name || ''}" placeholder="${label} coordinator name" required />
+            </div>
+            <div class="col-md-5">
+              <input class="gform-input" data-coordinator-phone
+                value="${item.phone || ''}" placeholder="10-digit phone number" required />
+            </div>
+            <div class="col-md-2 d-flex align-items-center">
+              <button type="button" class="btn btn-sm btn-outline-danger w-100"
+                onclick="removeCoordinatorRow(this)" ${items.length === 1 ? 'disabled' : ''}
+                title="Remove coordinator"><i class="bi bi-trash"></i></button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>`;
+}
+
+function addCoordinatorRow(type) {
+  const container = document.querySelector(`[data-coordinator-list="${type}"] [data-coordinator-rows]`);
+  if (!container) return;
+  const label = type === 'faculty' ? 'Faculty' : 'Student';
+  const row = document.createElement('div');
+  row.className = 'row g-2 mb-2';
+  row.setAttribute('data-coordinator-row', '');
+  row.innerHTML = `
+    <div class="col-md-5"><input class="gform-input" data-coordinator-name placeholder="${label} coordinator name" required /></div>
+    <div class="col-md-5"><input class="gform-input" data-coordinator-phone placeholder="10-digit phone number" required /></div>
+    <div class="col-md-2 d-flex align-items-center">
+      <button type="button" class="btn btn-sm btn-outline-danger w-100"
+        onclick="removeCoordinatorRow(this)" title="Remove coordinator"><i class="bi bi-trash"></i></button>
+    </div>`;
+  container.appendChild(row);
+  container.querySelectorAll('[data-coordinator-row] button').forEach(button => button.disabled = false);
+  row.querySelector('[data-coordinator-name]').focus();
+}
+
+function removeCoordinatorRow(button) {
+  const container = button.closest('[data-coordinator-rows]');
+  const rows = container.querySelectorAll('[data-coordinator-row]');
+  if (rows.length <= 1) return;
+  button.closest('[data-coordinator-row]').remove();
+  const remaining = container.querySelectorAll('[data-coordinator-row]');
+  remaining.forEach(row => row.querySelector('button').disabled = remaining.length === 1);
+}
+
+function collectCoordinatorRows(type, form) {
+  return [...form.querySelectorAll(`[data-coordinator-list="${type}"] [data-coordinator-row]`)]
+    .map(row => ({
+      name: row.querySelector('[data-coordinator-name]')?.value.trim() || '',
+      phone: row.querySelector('[data-coordinator-phone]')?.value.trim() || ''
+    }))
+    .filter(item => item.name && item.phone);
+}
+
 function showEditEventModal(ev, venues) {
+  window._gfbFields = (ev.registrationFormFields && ev.registrationFormFields.length)
+    ? ev.registrationFormFields
+    : [
+        { id:'rf1', type:'short', label:'Full Name', required:true, options:[], order:0 },
+        { id:'rf2', type:'short', label:'USN', required:true, options:[], order:1 },
+        { id:'rf3', type:'email', label:'College Email', required:true, options:[], order:2 },
+        { id:'rf4', type:'short', label:'Department', required:true, options:[], order:3 },
+        { id:'rf5', type:'number', label:'Semester', required:true, options:[], order:4 },
+        { id:'rf6', type:'short', label:'Phone Number', required:true, options:[], order:5 }
+      ];
+  window._gfbFormType = 'edit';
+  window._gfbSaveUrl = null;
+
   openModal(`Edit Event – ${ev.title}`, `
-    <form id="editEventForm">
+    <form id="editEventForm" class="gform-wrapper">
+      <div class="gform-section">
+        <div class="gform-section-title"><i class="bi bi-info-circle me-2"></i>Event Information</div>
+      </div>
       <div class="gform-card mb-2">
         <label class="gform-label">Event Title <span class="required-star">*</span></label>
         <input class="gform-input" name="title" value="${ev.title}" required />
@@ -1902,8 +1932,17 @@ function showEditEventModal(ev, venues) {
         </select>
       </div>
       <div class="gform-card mb-2">
+        <label class="gform-label">Poster Subtitle <span class="required-star">*</span></label>
+        <input class="gform-input" name="subtitle" value="${ev.subtitle || ''}" placeholder="e.g. Innovate • Code • Create" required />
+      </div>
+      <div class="gform-card mb-2">
         <label class="gform-label">Description</label>
-        <textarea class="gform-textarea" name="description">${ev.description}</textarea>
+        <textarea class="gform-textarea" name="description" maxlength="160"
+          oninput="updatePosterDescriptionCount(this)">${ev.description}</textarea>
+        <div class="form-text text-end"><span data-poster-description-count>${ev.description.length}</span>/160 characters</div>
+      </div>
+      <div class="gform-section">
+        <div class="gform-section-title"><i class="bi bi-calendar3 me-2"></i>Schedule &amp; Venue</div>
       </div>
       <div class="gform-card mb-2">
         <label class="gform-label">Venue</label>
@@ -1931,18 +1970,6 @@ function showEditEventModal(ev, venues) {
           </div>
         </div>
       </div>
-      <div class="gform-card mb-2">
-        <label class="gform-label">Organizer Name</label>
-        <input class="gform-input" name="organizerName" value="${ev.organizerName}" />
-      </div>
-      <div class="gform-card mb-2">
-        <label class="gform-label">Faculty Coordinator</label>
-        <input class="gform-input" name="facultyCoordinator" value="${ev.facultyCoordinator}" />
-      </div>
-      <div class="gform-card mb-2">
-        <label class="gform-label">Contact Info</label>
-        <input class="gform-input" name="contactInfo" value="${ev.contactInfo}" />
-      </div>
       <div class="row g-2 mb-2">
         <div class="col-6">
           <div class="gform-card">
@@ -1957,17 +1984,74 @@ function showEditEventModal(ev, venues) {
           </div>
         </div>
       </div>
+      <div class="gform-section">
+        <div class="gform-section-title"><i class="bi bi-person-badge me-2"></i>Coordinator Details</div>
+      </div>
       <div class="gform-card mb-2">
-        <label class="gform-label">Max Participants</label>
-        <input type="number" class="gform-input" name="maxParticipants" value="${ev.maxParticipants}" min="1" />
+        <label class="gform-label">Department</label>
+        <input class="gform-input" name="department" value="${ev.department || ''}" required />
+      </div>
+      ${coordinatorRows('faculty', ev.facultyCoordinators?.length
+        ? ev.facultyCoordinators
+        : [{ name: ev.facultyCoordinator, phone: ev.organizerName }])}
+      ${coordinatorRows('student', ev.studentCoordinators?.length
+        ? ev.studentCoordinators
+        : [{ name: ev.coordinatorName, phone: ev.coordinatorPhone }])}
+      <div class="gform-card mb-2">
+        <label class="gform-label">Contact Email</label>
+        <input class="gform-input" name="contactInfo" value="${ev.contactInfo || ''}" required />
+      </div>
+      <div class="gform-section">
+        <div class="gform-section-title"><i class="bi bi-people me-2"></i>Participant Settings</div>
+      </div>
+      <div class="gform-card mb-2">
+        <div class="row g-2">
+          <div class="col-6">
+            <label class="gform-label">Max Participants</label>
+            <input type="number" class="gform-input" name="maxParticipants" value="${ev.maxParticipants}" min="1" />
+          </div>
+          <div class="col-6">
+            <label class="gform-label">Minimum Participants</label>
+            <input type="number" class="gform-input" name="minParticipants" value="${ev.minParticipants || 1}" min="1" />
+          </div>
+        </div>
       </div>
       <div class="gform-card mb-2">
         <label class="gform-label">Eligibility Criteria</label>
         <input class="gform-input" name="eligibilityCriteria" value="${ev.eligibilityCriteria}" />
       </div>
       <div class="gform-card mb-2">
+        <label class="gform-label">Registration Type</label>
+        <div class="mt-2 d-flex flex-column gap-2">
+          <label><input type="radio" name="teamEvent" value="false" ${!ev.teamEvent ? 'checked' : ''} onchange="toggleTeamFields(false)"> Individual Registration</label>
+          <label><input type="radio" name="teamEvent" value="true" ${ev.teamEvent ? 'checked' : ''} onchange="toggleTeamFields(true)"> Team Registration</label>
+        </div>
+      </div>
+      <div id="teamSizeFields" class="${ev.teamEvent ? '' : 'd-none'}">
+        <div class="gform-card mb-2">
+          <div class="row g-2">
+            <div class="col-6"><label class="gform-label">Minimum Team Size</label><input type="number" class="gform-input" name="teamMinSize" value="${ev.teamMinSize || 2}" min="2"></div>
+            <div class="col-6"><label class="gform-label">Maximum Team Size</label><input type="number" class="gform-input" name="teamMaxSize" value="${ev.teamMaxSize || 4}" min="2"></div>
+          </div>
+        </div>
+      </div>
+      <div class="gform-card mb-2">
+        <label class="gform-label">WhatsApp Group Link</label>
+        <input class="gform-input" name="whatsappLink" value="${ev.whatsappLink || ''}" placeholder="https://chat.whatsapp.com/...">
+      </div>
+      <div class="gform-section">
+        <div class="gform-section-title"><i class="bi bi-file-text me-2"></i>Rules &amp; Documents</div>
+      </div>
+      <div class="gform-card mb-2">
         <label class="gform-label">Rules &amp; Instructions</label>
         <textarea class="gform-textarea" name="rules" style="min-height:100px;">${ev.rules}</textarea>
+      </div>
+      <div class="gform-section">
+        <div class="gform-section-title"><i class="bi bi-ui-checks me-2"></i>Student Registration Form</div>
+      </div>
+      <div id="inlineFormBuilder"></div>
+      <div class="gform-section">
+        <div class="gform-section-title"><i class="bi bi-send me-2"></i>Publish Settings</div>
       </div>
       <div class="gform-card mb-3">
         <label class="gform-label">Status</label>
@@ -1982,6 +2066,8 @@ function showEditEventModal(ev, venues) {
     </form>
   `);
 
+  renderInlineFormBuilder();
+
   document.getElementById('editEventForm').onsubmit = async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type=submit]');
@@ -1989,6 +2075,9 @@ function showEditEventModal(ev, venues) {
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Saving...';
     try {
       const body = Object.fromEntries(new FormData(e.target));
+      body.registrationFormFieldsJson = JSON.stringify(window._gfbFields || []);
+      body.facultyCoordinatorsJson = JSON.stringify(collectCoordinatorRows('faculty', e.target));
+      body.studentCoordinatorsJson = JSON.stringify(collectCoordinatorRows('student', e.target));
       await apiFetch(`/api/teacher/events/${ev._id}`, { method: 'PUT', body: JSON.stringify(body) });
       modalInstance.hide();
       showToast('Event updated successfully!', 'success');
@@ -2091,18 +2180,30 @@ async function renderTeacherEvents(area) {
           <div class="d-flex flex-wrap gap-2 mb-3">
             <!-- Documents group -->
             <div class="btn-group" role="group">
-              <button class="btn btn-sm btn-outline-secondary" title="Download Poster PDF"
-                onclick="downloadWithAuth('/api/shared/events/${ev._id}/poster')">
+              <button class="btn btn-sm btn-outline-secondary" title="Download Auto-Generated Poster (PNG)"
+                onclick="downloadServerPoster('${ev._id}','${ev.title}')">
                 <i class="bi bi-file-earmark-image"></i><span class="ms-1 d-none d-md-inline" style="font-size:0.78rem;">Poster</span>
               </button>
-              <button class="btn btn-sm btn-outline-secondary" title="Download Rules PDF"
-                onclick="downloadWithAuth('/api/shared/events/${ev._id}/rules?format=pdf')">
-                <i class="bi bi-file-pdf"></i><span class="ms-1 d-none d-md-inline" style="font-size:0.78rem;">Rules</span>
-              </button>
-              <button class="btn btn-sm btn-outline-secondary" title="Download Rules DOCX"
-                onclick="downloadWithAuth('/api/shared/events/${ev._id}/rules?format=docx')">
-                <i class="bi bi-file-word"></i><span class="ms-1 d-none d-md-inline" style="font-size:0.78rem;">DOCX</span>
-              </button>
+              <div class="btn-group" role="group">
+                <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button"
+                  data-bs-toggle="dropdown" aria-expanded="false" title="Download Rules">
+                  <i class="bi bi-file-earmark-text"></i><span class="ms-1 d-none d-md-inline" style="font-size:0.78rem;">Rules</span>
+                </button>
+                <ul class="dropdown-menu">
+                  <li>
+                    <button class="dropdown-item" type="button"
+                      onclick="downloadWithAuth('/api/shared/events/${ev._id}/rules?format=pdf')">
+                      <i class="bi bi-file-pdf me-2"></i>Download PDF
+                    </button>
+                  </li>
+                  <li>
+                    <button class="dropdown-item" type="button"
+                      onclick="downloadWithAuth('/api/shared/events/${ev._id}/rules?format=docx')">
+                      <i class="bi bi-file-word me-2"></i>Download Word
+                    </button>
+                  </li>
+                </ul>
+              </div>
             </div>
 
             <!-- QR -->
@@ -2122,6 +2223,13 @@ async function renderTeacherEvents(area) {
                 <i class="bi bi-chat-square-text"></i><span class="ms-1 d-none d-md-inline" style="font-size:0.78rem;">Feedback Form</span>
               </button>
             </div>
+            ${ev.posterUrl ? `
+            <!-- Poster preview thumbnail -->
+            <div class="ms-auto d-none d-md-block" style="cursor:pointer;" title="Click to preview poster"
+              onclick="previewServerPoster('${ev.posterUrl}','${ev.title}')">
+              <img src="${ev.posterUrl}?v=${ev.updatedAt || Date.now()}" alt="Poster"
+                style="height:52px;border-radius:5px;border:1.5px solid #CE93D8;box-shadow:0 2px 8px rgba(123,31,162,0.15);object-fit:cover;width:40px;" />
+            </div>` : ''}
           </div>
 
           <!-- Status workflow strip -->
@@ -3132,7 +3240,8 @@ async function renderTeacherStudentLookup(area) {
     <div class="panel-card">
       <div class="panel-card-title"><i class="bi bi-search"></i>Student Event Participation Lookup</div>
       <p class="text-muted mb-3" style="font-size:0.85rem;">
-        Filter by department and year of passing, then search by name or USN to view all events a student participated in.
+        Shows only students who <strong>attended</strong> an event and have a <strong>certificate issued</strong>.
+        Filter by department and year of passing, then search by name or USN.
       </p>
 
       <!-- FILTERS -->
@@ -3238,12 +3347,10 @@ async function runStudentLookup() {
           <td><span class="badge bg-light text-dark border" style="font-size:0.72rem;">${ev.category}</span></td>
           <td style="font-size:0.82rem;">${ev.eventDate}</td>
           <td style="font-size:0.82rem;">${ev.startTime} – ${ev.endTime}</td>
-          <td>${getStatusBadge(ev.registrationStatus)}</td>
-          <td>${ev.attended
-            ? '<span class="badge bg-success"><i class="bi bi-check2 me-1"></i>Present</span>'
-            : '<span class="badge bg-secondary">Not Marked</span>'}</td>
+          <td><span class="badge bg-success"><i class="bi bi-check2 me-1"></i>Present</span></td>
+          <td><span class="badge bg-primary"><i class="bi bi-award me-1"></i>Certified</span></td>
         </tr>`).join('')
-        : `<tr><td colspan="7" class="text-muted text-center py-2" style="font-size:0.8rem;">No event registrations found.</td></tr>`;
+        : `<tr><td colspan="7" class="text-muted text-center py-2" style="font-size:0.8rem;">No certified events.</td></tr>`;
 
       return `
         <div class="border rounded-3 mb-3 overflow-hidden" style="border-color:#E8D5F5!important;">
@@ -3259,7 +3366,7 @@ async function runStudentLookup() {
                 ${s.events.length} event${s.events.length !== 1 ? 's' : ''}
               </span>
               <span class="badge bg-success" style="font-size:0.72rem;">
-                ${s.events.filter(e => e.attended).length} attended
+                <i class="bi bi-award me-1"></i>${s.events.length} certified
               </span>
             </div>
           </div>
@@ -3268,7 +3375,7 @@ async function runStudentLookup() {
               <thead style="font-size:0.75rem;color:#9E9E9E;">
                 <tr>
                   <th>#</th><th>Event</th><th>Category</th>
-                  <th>Date</th><th>Time</th><th>Status</th><th>Attendance</th>
+                  <th>Date</th><th>Time</th><th>Attended</th><th>Certificate</th>
                 </tr>
               </thead>
               <tbody>${eventRows}</tbody>
@@ -3287,21 +3394,17 @@ function downloadStudentLookupCSV() {
   if (!data.length) { showToast('No data to export', 'warning'); return; }
 
   const rows = [['Full Name','USN','Department','Year of Passing',
-                  'Event Title','Category','Event Date','Time','Reg Status','Attended']];
+                  'Event Title','Category','Event Date','Time','Attended','Certificate']];
 
   data.forEach(s => {
-    if (!s.events.length) {
-      rows.push([s.fullName, s.usn, s.department, s.passOutYear || '', '', '', '', '', '', '']);
-    } else {
-      s.events.forEach(ev => {
-        rows.push([
-          '"' + s.fullName + '"', s.usn, '"' + s.department + '"', s.passOutYear || '',
-          '"' + ev.title + '"', ev.category, ev.eventDate,
-          ev.startTime + ' - ' + ev.endTime,
-          ev.registrationStatus, ev.attended ? 'Present' : 'Not Marked'
-        ]);
-      });
-    }
+    s.events.forEach(ev => {
+      rows.push([
+        '"' + s.fullName + '"', s.usn, '"' + s.department + '"', s.passOutYear || '',
+        '"' + ev.title + '"', ev.category, ev.eventDate,
+        ev.startTime + ' - ' + ev.endTime,
+        'Present', 'Issued'
+      ]);
+    });
   });
 
   const csv = rows.map(r => r.join(',')).join('\n');
@@ -3568,9 +3671,26 @@ async function filterStudentEvents() {
                 <button class="btn btn-outline-secondary btn-sm" onclick="downloadWithAuth('/api/shared/events/${ev._id}/poster')" title="Download Poster">
                   <i class="bi bi-file-earmark-image"></i>
                 </button>
-                <button class="btn btn-outline-secondary btn-sm" onclick="downloadWithAuth('/api/shared/events/${ev._id}/rules?format=pdf')" title="Download Rules PDF">
-                  <i class="bi bi-file-pdf"></i>
-                </button>
+                <div class="btn-group">
+                  <button class="btn btn-outline-secondary btn-sm dropdown-toggle" type="button"
+                    data-bs-toggle="dropdown" aria-expanded="false" title="Download Rules">
+                    <i class="bi bi-file-earmark-text"></i>
+                  </button>
+                  <ul class="dropdown-menu dropdown-menu-end">
+                    <li>
+                      <button class="dropdown-item" type="button"
+                        onclick="downloadWithAuth('/api/shared/events/${ev._id}/rules?format=pdf')">
+                        <i class="bi bi-file-pdf me-2"></i>Download PDF
+                      </button>
+                    </li>
+                    <li>
+                      <button class="dropdown-item" type="button"
+                        onclick="downloadWithAuth('/api/shared/events/${ev._id}/rules?format=docx')">
+                        <i class="bi bi-file-word me-2"></i>Download Word
+                      </button>
+                    </li>
+                  </ul>
+                </div>
               </div>
             </div>
             ${ev.myRegistrationStatus
@@ -4291,4 +4411,219 @@ async function renderSharedIssues(area) {
       } catch (err) { showToast(err.message, 'danger'); }
     };
   } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
+}
+
+
+// ================================================================
+// POSTER — single template overlay, no regenerate
+// ================================================================
+
+function debounce(fn, ms) {
+  let t;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+/** Collect form values */
+function collectPosterData(formSelector = '#createEventForm') {
+  const form = document.querySelector(formSelector);
+  if (!form) return {};
+  const v = name => {
+    const el = form.querySelector(`[name="${name}"]`);
+    return el ? (el.value || '').trim() : '';
+  };
+  const rawDate   = v('eventDate');
+  const rawDeadline = v('registrationDeadline');
+  const startTime = v('startTime');
+  const endTime   = v('endTime');
+  const eventDate = rawDate ? (() => {
+    try { return new Date(rawDate + 'T00:00:00').toLocaleDateString('en-IN',
+      { day:'numeric', month:'long', year:'numeric' }); }
+    catch { return rawDate; }
+  })() : '';
+  const registrationDeadline = rawDeadline ? (() => {
+    try { return new Date(rawDeadline + 'T00:00:00').toLocaleDateString('en-IN',
+      { day:'numeric', month:'long', year:'numeric' }); }
+    catch { return rawDeadline; }
+  })() : '';
+  const fmt12 = t => {
+    if (!t) return '';
+    const [h, m] = t.split(':').map(Number);
+    return `${h % 12 || 12}:${String(m).padStart(2,'0')} ${h >= 12 ? 'PM' : 'AM'}`;
+  };
+  const timeRange = startTime && endTime
+    ? `${fmt12(startTime)} – ${fmt12(endTime)}` : (startTime ? fmt12(startTime) : '');
+  const venueEl = form.querySelector('[name="venueId"]');
+  const venue   = venueEl ? (venueEl.options[venueEl.selectedIndex]?.text || '').split('–')[0].trim() : '';
+
+  const facultyCoordinators = collectCoordinatorRows('faculty', form);
+  const studentCoordinators = collectCoordinatorRows('student', form);
+
+  const teamEl  = form.querySelector('[name="teamEvent"]:checked');
+  const teamEvent = teamEl ? teamEl.value === 'true' : false;
+  const teamMin = v('teamMinSize') || '2';
+  const teamMax = v('teamMaxSize') || '4';
+
+  return {
+    title:       v('title')       || 'Event Title',
+    category:    v('category')    || '',
+    subtitle:    v('subtitle')    || '',
+    department:  v('department')  || '',
+    description: v('description') || '',
+    eventDate, timeRange, venue, registrationDeadline,
+    maxParticipants: v('maxParticipants') || '',
+    facultyCoordinator: facultyCoordinators[0]?.name || '',
+    facultyPhone: facultyCoordinators[0]?.phone || '',
+    coordinator: studentCoordinators[0]?.name || '',
+    coordinatorPhone: studentCoordinators[0]?.phone || '',
+    facultyCoordinators,
+    studentCoordinators,
+    eligibility: v('eligibilityCriteria') || '',
+    contact:     v('contactInfo')         || '',
+    teamEvent, teamMin, teamMax,
+  };
+}
+
+function _setPosterLoading(on) {
+  const wrap    = document.getElementById('posterCanvasWrap');
+  const spinner = document.getElementById('posterLoadingSpinner');
+  if (wrap)    wrap.style.opacity = on ? '0.4' : '1';
+  if (spinner) spinner.style.display = on ? 'flex' : 'none';
+}
+
+async function _renderPoster() {
+  const canvas = document.getElementById('posterCanvas');
+  if (!canvas) return;
+  _setPosterLoading(true);
+  try { await renderDynamicPoster(canvas, collectPosterData(), 0); }
+  finally { _setPosterLoading(false); }
+}
+
+function renderPosterTemplatePicker() {
+  const area = document.getElementById('posterPreviewArea');
+  if (area) area.classList.remove('d-none');
+  setTimeout(_renderPoster, 150);
+}
+
+function regeneratePoster()  { _renderPoster(); }
+function _liveUpdatePoster() { _renderPoster(); }
+
+function downloadPoster() {
+  const canvas = document.getElementById('posterCanvas');
+  if (!canvas) { showToast('No poster to download', 'warning'); return; }
+  const data = collectPosterData();
+  const a = document.createElement('a');
+  a.download = `poster_${data.title.replace(/[^a-z0-9]/gi,'_').toLowerCase()}.png`;
+  a.href = canvas.toDataURL('image/png');
+  a.click();
+  showToast('Poster downloaded!', 'success');
+}
+
+function downloadPosterPDF_ui() {
+  const canvas = document.getElementById('posterCanvas');
+  if (!canvas) { showToast('No poster to download', 'warning'); return; }
+  const data = collectPosterData();
+  if (!downloadPosterPDF(canvas, data.title)) { downloadPoster(); showToast('Downloaded as PNG', 'info'); }
+  else showToast('PDF downloaded!', 'success');
+}
+
+function previewCurrentPoster() {
+  const canvas = document.getElementById('posterCanvas');
+  if (!canvas) { showToast('Generate a poster first', 'warning'); return; }
+  const dataUrl = canvas.toDataURL('image/png');
+  const data    = collectPosterData();
+  openModal(`📌 Poster — ${data.title}`, `
+    <div style="text-align:center;">
+      <img src="${dataUrl}" alt="Poster"
+        style="max-width:100%;max-height:75vh;border-radius:10px;box-shadow:0 4px 24px rgba(0,0,0,0.3);"/>
+    </div>
+    <div class="mt-3 d-flex justify-content-center gap-2 flex-wrap">
+      <button class="btn btn-primary btn-sm" onclick="downloadPoster();closeModal();">
+        <i class="bi bi-download me-1"></i>Download PNG
+      </button>
+      <button class="btn btn-outline-secondary btn-sm" onclick="downloadPosterPDF_ui();closeModal();">
+        <i class="bi bi-file-pdf me-1"></i>Download PDF
+      </button>
+    </div>
+  `);
+}
+
+function selectPosterTemplate() { _renderPoster(); }
+window._selectedPosterTemplate = 'clg';
+
+// ================================================================
+//  SERVER-SIDE POSTER — download / preview (events list)
+// ================================================================
+
+async function downloadServerPoster(eventId, title) {
+  try {
+    const token = localStorage.getItem('token');
+    const res = await fetch(`/api/teacher/events/${eventId}/poster`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) { showToast('Poster not ready yet — try again shortly.', 'warning'); return; }
+    const blob = await res.blob();
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href = url;
+    a.download = `poster_${(title||'event').replace(/[^a-z0-9]/gi,'_')}.png`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) { showToast('Download failed: ' + err.message, 'danger'); }
+}
+
+function previewServerPoster(posterUrl, title) {
+  const cacheBustedUrl = `${posterUrl}?v=${Date.now()}`;
+  openModal(`📌 Poster — ${title}`, `
+    <div style="text-align:center;">
+      <img src="${cacheBustedUrl}" alt="Event Poster"
+        style="max-width:100%;border-radius:10px;box-shadow:0 4px 24px rgba(0,0,0,0.25);" />
+    </div>
+    <div class="mt-3 d-flex justify-content-center gap-3">
+      <a href="${cacheBustedUrl}" download class="btn btn-primary btn-sm">
+        <i class="bi bi-download me-1"></i>Download PNG
+      </a>
+    </div>
+  `);
+}
+
+async function openPosterRegenModal(eventId) {
+  openModal('🎨 Generate Poster', `
+    <div style="text-align:center;padding:20px 0 10px;">
+      <div style="font-size:3rem;margin-bottom:12px;">🎨</div>
+      <p style="font-size:0.9rem;color:#555;margin-bottom:20px;">
+        Generate the official college event poster for this event.
+      </p>
+      <div id="regenSpinner" style="display:none;padding:20px;">
+        <div class="spinner-border text-primary" role="status"></div>
+        <div class="mt-2 text-muted" style="font-size:0.85rem;">Generating…</div>
+      </div>
+    </div>
+    <div class="d-flex justify-content-end gap-2 mt-2">
+      <button class="btn btn-secondary btn-sm" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary btn-sm" id="regenConfirmBtn"
+        onclick="confirmRegenPoster('${eventId}')">
+        <i class="bi bi-magic me-1"></i>Generate Poster
+      </button>
+    </div>
+  `);
+}
+
+async function confirmRegenPoster(eventId) {
+  const btn     = document.getElementById('regenConfirmBtn');
+  const spinner = document.getElementById('regenSpinner');
+  if (btn)     { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Generating…'; }
+  if (spinner) spinner.style.display = 'block';
+  try {
+    await apiFetch(`/api/teacher/events/${eventId}/poster/regenerate`, {
+      method: 'POST', body: JSON.stringify({ templateId: 'auto' }),
+      headers: { 'Content-Type': 'application/json' }
+    });
+    closeModal();
+    showToast('Poster generated!', 'success');
+    setTimeout(() => renderTeacherEvents(document.getElementById('mainContentArea')), 800);
+  } catch (err) {
+    showToast('Generation failed: ' + err.message, 'danger');
+    if (btn)     { btn.disabled = false; btn.innerHTML = '<i class="bi bi-magic me-1"></i>Generate Poster'; }
+    if (spinner) spinner.style.display = 'none';
+  }
 }
