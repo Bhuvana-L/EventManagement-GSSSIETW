@@ -416,7 +416,7 @@ const generateCertificatePDF = async (cert, res) => {
 } else if (competitionCategories.includes(category)) {
   templateName = 'simple2_clean.png';
 } else {
-    templateName = 'simple3.jpeg';
+    templateName = 'simple3_clean.png';
   }
 
   const templatePath = path.join(templateDir, templateName);
@@ -490,6 +490,7 @@ if (/electronics/.test(normalized) || normalized === 'ece') return 'ECE';
     ISE: 'ISEhod.png',
     CSE: 'CSEhod.png',
     EEE: 'EEEhod.png',
+    ECE: 'ECEhod.png',
     CHEM: 'Chemhod.png',
     PHY: 'Physhod.png'
   };
@@ -626,33 +627,56 @@ const principalPath = path.join(signatureDir, 'princi.png');
     // Student name.
 if (isCulturalOrSports) {
 
-  drawField(studentName, 313, 395, 547, 65, {
-    font: 'Times-Bold',
-    fontSize: 32,
-    minFontSize: 18,
-    color: '#173452'
-  });
+  // Student name - slightly smaller
+drawField(studentName, 300, 398, 576, 48, {
+  font: 'Times-Bold',
+  fontSize: 24,
+  minFontSize: 18,
+  color: '#173452'
+});
 
-  // USN — only one placeholder cover and one text drawing.
+// USN - slightly higher to improve spacing
+drawField(`USN: ${usn}`, 350, 445, 476, 32, {
+  font: 'Times-Roman',
+  fontSize: 15,
+  minFontSize: 12,
+  color: '#172F4A'
+});
 
-  drawField(`USN: ${usn}`, 440, 450, 296, 38, {
-    font: 'Times-Roman',
-    fontSize: 17,
-    minFontSize: 12,
-    color: '#172F4A'
-  });
-
-// Replace the original [EVENT_NAME] text.
-
-
-drawField(eventName, 460, 532, 255, 38, {
+  drawField(eventName, 300, 532, 576, 38, {
   font: 'Times-Bold',
   fontSize: 22,
   minFontSize: 12,
   color: '#173452'
 });
+
+} else if (category === 'other') {
+
+  // New Other certificate template
+  drawField(studentName, 300, 405, 576, 50, {
+  font: 'Times-Bold',
+  fontSize: 30,
+  minFontSize: 18,
+  color: '#173452'
+});
+
+drawField(`USN: ${usn}`, 350, 452, 476, 32, {
+  font: 'Times-Roman',
+  fontSize: 17,
+  minFontSize: 12,
+  color: '#172F4A'
+});
+
+  drawField(eventName, 300, 505, 576, 45, {
+    font: 'Times-Bold',
+    fontSize: 23,
+    minFontSize: 12,
+    color: '#173452'
+  });
+
 } else {
-  // Preserve existing positions for other templates.
+
+  // Existing positions for other templates
   coverPlaceholder(350, 398, 476, 60);
 
   drawField(studentName, 350, 398, 476, 60, {
@@ -717,44 +741,77 @@ drawField(eventName, 460, 532, 255, 38, {
       ? `organized by ${collegeName}`
       : `organized by the Department of ${department}, ${collegeName}`;
 
-    const descriptionText =
-      `This ${categoryLabel} event was ${organizerText}, ` +
-      `${certificateDescription}` +
-      (eventDate ? ` on ${eventDate}.` : '.');
+if (category === 'other') {
 
-        const descriptionX = px(170);
-    const descriptionY = px(575);
-    const descriptionWidth = px(836);
-    const descriptionHeight = px(105);
+  const organizerLine = isCollegeWide
+    ? 'Organized by GSSS Institute of Engineering and Technology for Women'
+    : `Organized by the Department of ${department}`;
 
-let descriptionFontSize = isCulturalOrSports ? 16 : 14;
-const minDescriptionFontSize = isCulturalOrSports ? 13 : 10;
+  const collegeLine =
+    'GSSS Institute of Engineering and Technology for Women';
 
-doc.font('Times-Roman');
+  const dateLine = eventDate
+    ? eventDate
+    : '';
 
-while (
-  descriptionFontSize > minDescriptionFontSize &&
-  doc.heightOfString(descriptionText, {
-    width: descriptionWidth,
-    fontSize: descriptionFontSize,
-    align: 'center',
-    lineGap: 2
-  }) > descriptionHeight
-) {
-  descriptionFontSize -= 0.5;
+  const descriptionLines = [
+    organizerLine,
+    ...(!isCollegeWide ? [collegeLine] : []),
+    ...(dateLine ? [dateLine] : [])
+  ];
+
+  doc
+    .font('Times-Roman')
+    .fontSize(14)
+    .fillColor('#222222')
+    .text(descriptionLines.join('\n'), px(150), px(575), {
+      width: px(876),
+      height: px(100),
+      align: 'center',
+      lineGap: 5
+    });
+
+} else {
+
+  // Preserve existing description for all other categories.
+  const descriptionText =
+    `This ${categoryLabel} event was ${organizerText}, ` +
+    `${certificateDescription}` +
+    (eventDate ? ` on ${eventDate}.` : '.');
+
+  const descriptionX = px(170);
+  const descriptionY = px(575);
+  const descriptionWidth = px(836);
+  const descriptionHeight = px(105);
+
+  let descriptionFontSize = isCulturalOrSports ? 16 : 14;
+  const minDescriptionFontSize = isCulturalOrSports ? 13 : 10;
+
+  doc.font('Times-Roman');
+
+  while (
+    descriptionFontSize > minDescriptionFontSize &&
+    doc.heightOfString(descriptionText, {
+      width: descriptionWidth,
+      fontSize: descriptionFontSize,
+      align: 'center',
+      lineGap: 2
+    }) > descriptionHeight
+  ) {
+    descriptionFontSize -= 0.5;
+  }
+
+  doc
+    .font('Times-Roman')
+    .fontSize(descriptionFontSize)
+    .fillColor('#222222')
+    .text(descriptionText, descriptionX, descriptionY, {
+      width: descriptionWidth,
+      height: descriptionHeight,
+      align: 'center',
+      lineGap: 2
+    });
 }
-    // Draw the event description.
-    doc
-      .font('Times-Roman')
-      .fontSize(descriptionFontSize)
-      .fillColor('#222222')
-      .text(descriptionText, descriptionX, descriptionY, {
-        width: descriptionWidth,
-        height: descriptionHeight,
-        align: 'center',
-        lineGap: 2
-      });
-
     // HOD designation and department code.
 if (!['cultural', 'sports'].includes(category) && !isCollegeWide) {
   coverPlaceholder(205, 739, 270, 32);
@@ -785,7 +842,7 @@ if (!['cultural', 'sports'].includes(category) && !isCollegeWide) {
   }
 }
 
-        // Certificate ID — positioned at the bottom-right.
+        // Certificate ID ï¿½ positioned at the bottom-right.
 coverPlaceholder(968, 795, 195, 25);
 
 drawField(
@@ -803,7 +860,7 @@ drawField(
     // Cultural and Sports: College Head signature.
 if (['cultural', 'sports'].includes(category)) {
   if (fs.existsSync(collegeHeadPath)) {
-    doc.image(collegeHeadPath, px(192), px(674), {
+    doc.image(collegeHeadPath, px(241), px(674), {
       fit: [px(230), px(42)],
       align: 'center',
       valign: 'center'
@@ -842,7 +899,7 @@ if (['cultural', 'sports'].includes(category)) {
 
     // Principal signature for all events.
 if (fs.existsSync(principalPath)) {
-  doc.image(principalPath, px(760), px(674), {
+  doc.image(principalPath, px(720), px(674), {
     fit: [px(205), px(38)],
     align: 'center',
     valign: 'center'
@@ -850,7 +907,7 @@ if (fs.existsSync(principalPath)) {
 }
 
   } else {
-    // TECH TEMPLATE — coordinates based on original tech.jpeg
+    // TECH TEMPLATE ï¿½ coordinates based on original tech.jpeg
 
     // Student name
     coverPlaceholder(300, 383, 576, 66);
@@ -861,7 +918,7 @@ if (fs.existsSync(principalPath)) {
       color: '#172F4A'
     });
 
-        // USN — cover the original placeholder completely.
+        // USN ï¿½ cover the original placeholder completely.
     coverPlaceholder(430, 454, 316, 54);
 
     drawField(`USN: ${usn}`, 440, 464, 296, 34, {
@@ -987,9 +1044,9 @@ drawField(`on ${eventDate}`, 200, 565, 776, 55, {
       }
     );
 
-    // HOD signature — only when an approved signature exists.
+    // HOD signature ï¿½ only when an approved signature exists.
     if (hodPath && fs.existsSync(hodPath)) {
-      doc.image(hodPath, px(205), px(660), {
+      doc.image(hodPath, px(249), px(660), {
         fit: [px(205), px(48)],
         align: 'center',
         valign: 'center'
@@ -998,7 +1055,7 @@ drawField(`on ${eventDate}`, 200, 565, 776, 55, {
 
     // Principal signature
     if (fs.existsSync(principalPath)) {
-      doc.image(principalPath, px(760), px(660), {
+      doc.image(principalPath, px(726), px(660), {
         fit: [px(205), px(48)],
         align: 'center',
         valign: 'center'

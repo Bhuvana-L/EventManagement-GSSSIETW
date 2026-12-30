@@ -10,21 +10,51 @@ let currentRole = localStorage.getItem('role')  || null;
 let currentUser = JSON.parse(localStorage.getItem('user') || 'null');
 let modalInstance = null;
 
+
 document.addEventListener('DOMContentLoaded', () => {
   modalInstance = new bootstrap.Modal(document.getElementById('dynamicModal'));
 
-  // Password visibility toggle on login
+  // Password visibility toggle
   document.getElementById('toggleLoginPass')?.addEventListener('click', () => {
     const inp = document.getElementById('loginPassword');
     const icon = document.querySelector('#toggleLoginPass i');
-    if (inp.type === 'password') { inp.type = 'text'; icon.className = 'bi bi-eye-slash'; }
-    else                          { inp.type = 'password'; icon.className = 'bi bi-eye'; }
+
+    if (inp.type === 'password') {
+      inp.type = 'text';
+      icon.className = 'bi bi-eye-slash';
+    } else {
+      inp.type = 'password';
+      icon.className = 'bi bi-eye';
+    }
   });
 
-  if (authToken && currentRole && currentUser) {
-    initDashboard();
+  // Restore the previous session after page refresh
+  const savedToken = localStorage.getItem('token');
+  const savedRole = localStorage.getItem('role');
+  const savedUser = localStorage.getItem('user');
+
+  if (savedToken && savedRole && savedUser) {
+    try {
+      authToken = savedToken;
+      currentRole = savedRole;
+      currentUser = JSON.parse(savedUser);
+
+      if (currentUser && MENUS[currentRole]) {
+        initDashboard();
+      } else {
+        throw new Error('Invalid saved session');
+      }
+    } catch (err) {
+      authToken = null;
+      currentRole = null;
+      currentUser = null;
+      localStorage.removeItem('token');
+      localStorage.removeItem('role');
+      localStorage.removeItem('user');
+    }
   }
 });
+
 
 // ================================================================
 // UTILITY HELPERS
@@ -223,7 +253,23 @@ document.getElementById('confirmResetForm').addEventListener('submit', async (e)
 
 function logout() {
   localStorage.clear();
-  authToken = null; currentRole = null; currentUser = null;
+
+  authToken = null;
+  currentRole = null;
+  currentUser = null;
+
+  // Reset login button
+  const loginBtn = document.querySelector('#loginForm button[type="submit"]');
+
+  if (loginBtn) {
+    loginBtn.disabled = false;
+    loginBtn.innerHTML = 'Sign In to Portal';
+  }
+
+  // Clear login fields
+  document.getElementById('loginForm')?.reset();
+
+  // Return to login page
   document.getElementById('dashboardView').classList.add('d-none');
   document.getElementById('authView').classList.remove('d-none');
 }
@@ -287,28 +333,30 @@ const MENUS = {
   ]
 };
 
+
 function initDashboard() {
   document.getElementById('authView').classList.add('d-none');
   document.getElementById('dashboardView').classList.remove('d-none');
 
   const displayName = currentUser.name || currentUser.fullName || 'User';
-  const displaySub  = currentUser.usn || currentUser.teacherId || currentUser.email || '';
+  const displaySub = currentUser.usn || currentUser.teacherId || currentUser.email || '';
 
-  // Topbar
   document.getElementById('topbarUserName').textContent = displayName;
-  document.getElementById('topbarUserSub').textContent  = displaySub;
+  document.getElementById('topbarUserSub').textContent = displaySub;
 
-  // Sidebar user
   document.getElementById('sidebarUserName').textContent = displayName;
-  document.getElementById('sidebarUserRole').textContent = currentRole.charAt(0).toUpperCase() + currentRole.slice(1);
-  document.getElementById('sidebarAvatar').textContent   = displayName.charAt(0).toUpperCase();
+  document.getElementById('sidebarUserRole').textContent =
+    currentRole.charAt(0).toUpperCase() + currentRole.slice(1);
+  document.getElementById('sidebarAvatar').textContent =
+    displayName.charAt(0).toUpperCase();
 
-  // Build sidebar nav
   const nav = document.getElementById('sidebarNav');
   const groups = MENUS[currentRole] || [];
   let navHtml = '';
+
   groups.forEach(group => {
     navHtml += `<div class="sidebar-section-label">${group.label}</div>`;
+
     group.items.forEach(item => {
       navHtml += `<button class="nav-item-btn" data-section="${item.id}"
         onclick="navigate('${item.id}', this)">
@@ -316,17 +364,35 @@ function initDashboard() {
       </button>`;
     });
   });
+
   nav.innerHTML = navHtml;
 
-  // Load notifications & default section
   loadNotifications();
+
+  // Restore last visited section for this role
+  const savedSection = localStorage.getItem(`lastSection_${currentRole}`);
+
+  const allItems = groups.flatMap(group => group.items);
+  const sectionExists = allItems.some(item => item.id === savedSection);
+
   const firstItem = groups[0]?.items[0];
-  if (firstItem) {
-    document.querySelector(`[data-section="${firstItem.id}"]`)?.classList.add('active');
-    document.getElementById('pageTitle').textContent = firstItem.label;
-    navigate(firstItem.id);
+  const targetSection = sectionExists ? savedSection : firstItem?.id;
+
+  if (targetSection) {
+    const activeButton = document.querySelector(
+      `[data-section="${targetSection}"]`
+    );
+
+    if (activeButton) {
+      activeButton.classList.add('active');
+      document.getElementById('pageTitle').textContent =
+        activeButton.querySelector('span')?.textContent || targetSection;
+    }
+
+    navigate(targetSection);
   }
 }
+
 
 async function loadNotifications() {
   try {
@@ -357,39 +423,50 @@ async function markNotificationsRead() {
   } catch (_) {}
 }
 
+
 function navigate(sectionId, btnEl = null) {
   if (btnEl) {
     document.querySelectorAll('.nav-item-btn').forEach(b => b.classList.remove('active'));
     btnEl.classList.add('active');
-    document.getElementById('pageTitle').textContent = btnEl.querySelector('span')?.textContent || sectionId;
-    if (window.innerWidth < 992) document.getElementById('sidebar').classList.remove('show');
+    document.getElementById('pageTitle').textContent =
+      btnEl.querySelector('span')?.textContent || sectionId;
+
+    if (window.innerWidth < 992) {
+      document.getElementById('sidebar').classList.remove('show');
+    }
   }
+
+  // Remember the last visited section
+  if (currentRole) {
+    localStorage.setItem(`lastSection_${currentRole}`, sectionId);
+  }
+
   const area = document.getElementById('mainContentArea');
   area.innerHTML = loadingHTML();
 
   const routes = {
-    'admin-overview':       renderAdminOverview,
-    'admin-teachers':       renderAdminTeachers,
-    'admin-venues':         renderAdminVenues,
-    'admin-bookings':       renderAdminBookings,
-    'admin-events':         renderAdminEvents,
-    'admin-students':       renderAdminStudents,
-    'admin-issues':         renderAdminIssues,
-    'teacher-overview':     renderTeacherOverview,
-    'teacher-view-venues':  renderTeacherViewVenues,
-    'teacher-venues':       renderTeacherVenues,
+    'admin-overview': renderAdminOverview,
+    'admin-teachers': renderAdminTeachers,
+    'admin-venues': renderAdminVenues,
+    'admin-bookings': renderAdminBookings,
+    'admin-events': renderAdminEvents,
+    'admin-students': renderAdminStudents,
+    'admin-issues': renderAdminIssues,
+    'teacher-overview': renderTeacherOverview,
+    'teacher-view-venues': renderTeacherViewVenues,
+    'teacher-venues': renderTeacherVenues,
     'teacher-create-event': renderTeacherCreateEvent,
-    'teacher-events':       renderTeacherEvents,
+    'teacher-events': renderTeacherEvents,
     'teacher-participants': renderTeacherParticipants,
-    'teacher-feedback':     renderTeacherFeedback,
+    'teacher-feedback': renderTeacherFeedback,
     'teacher-student-lookup': renderTeacherStudentLookup,
-    'student-overview':     renderStudentOverview,
-    'student-browse':       renderStudentBrowse,
-    'student-registrations':renderStudentRegistrations,
-    'student-qr':           renderStudentQR,
+    'student-overview': renderStudentOverview,
+    'student-browse': renderStudentBrowse,
+    'student-registrations': renderStudentRegistrations,
+    'student-qr': renderStudentQR,
     'student-certificates': renderStudentCertificates,
-    'student-profile':      renderStudentProfile,
-    'shared-issues':        renderSharedIssues
+    'student-profile': renderStudentProfile,
+    'shared-issues': renderSharedIssues
   };
 
   if (routes[sectionId]) routes[sectionId](area);
@@ -573,9 +650,11 @@ async function showEditTeacherModal(id) {
       'Computer Science & Engineering',
       'Information Science & Engineering',
       'Electronics & Communication Engineering',
-      'Mechanical Engineering',
-      'Civil Engineering',
+      'Electricals and Electronics Engineering',
+      'CSE-Artificial Intelligence and Machine Learning',
+      'Artificial Intelligence and Data Science(AIDS)',
       'Mathematics',
+      'Chemistry',
       'Physics'
     ];
 
@@ -657,6 +736,96 @@ async function showEditTeacherModal(id) {
   } catch (err) {
     showToast(err.message, 'danger');
   }
+}
+
+
+async function showAddTeacherModal() {
+    const departments = [
+  'Computer Science & Engineering',
+  'Information Science & Engineering',
+  'Electronics & Communication Engineering',
+  'Electricals and Electronics Engineering',
+  'CSE - Artificial Intelligence and Machine Learning(AIML)',
+  'Artificial Intelligence and Data Science(AIDS)',
+  'Mathematics',
+  'Chemistry',
+  'Physics'
+];
+
+  openModal('Add New Teacher', `
+    <form id="addTeacherForm">
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label class="form-label">Full Name</label>
+          <input class="form-control" name="name" required />
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label">Teacher ID (Optional)</label>
+          <input class="form-control" name="teacherId"
+            placeholder="Auto-generated if empty" />
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label">College Email</label>
+          <input type="email" class="form-control" name="email" required />
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label">Phone Number</label>
+          <input class="form-control" name="phone" required />
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label">Department</label>
+          <select class="form-select" name="department" required>
+            <option value="">Select Department</option>
+            ${departments.map(d => `<option value="${d}">${d}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label">Designation</label>
+          <input class="form-control" name="designation"
+            value="Faculty" required />
+        </div>
+
+        <div class="col-12">
+          <label class="form-label">Password (Optional)</label>
+          <input type="text" class="form-control" name="password"
+            placeholder="Auto-generated if empty" />
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-primary mt-3 w-100">
+        <i class="bi bi-person-plus me-1"></i>Add Teacher
+      </button>
+    </form>
+  `);
+
+  document.getElementById('addTeacherForm').onsubmit = async (e) => {
+    e.preventDefault();
+
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true;
+
+    try {
+      const teacherDetails = Object.fromEntries(new FormData(e.target));
+
+      await apiFetch('/api/admin/teachers', {
+        method: 'POST',
+        body: JSON.stringify(teacherDetails)
+      });
+
+      modalInstance.hide();
+      showToast('Teacher added successfully!', 'success');
+      renderAdminTeachers(document.getElementById('mainContentArea'));
+
+    } catch (err) {
+      showToast(err.message, 'danger');
+      btn.disabled = false;
+    }
+  };
 }
 
 
@@ -1632,7 +1801,7 @@ async function renderTeacherCreateEvent(area) {
     window._gfbFields   = [
       { id:'rf1', type:'short',     label:'Full Name',          required:true,  options:[], order:0 },
       { id:'rf2', type:'short',     label:'USN',                required:true,  options:[], order:1 },
-      { id:'rf3', type:'email',     label:'College Email',      required:true,  options:[], order:2 },
+      { id:'rf3', type:'email',     label:'Email',      required:true,  options:[], order:2 },
       { id:'rf4', type:'short',     label:'Department',         required:true,  options:[], order:3 },
       { id:'rf5', type:'number',    label:'Semester',           required:true,  options:[], order:4 },
       { id:'rf6', type:'short',     label:'Phone Number',       required:true,  options:[], order:5 },
@@ -1667,13 +1836,44 @@ async function renderTeacherCreateEvent(area) {
           </div>
 
           <div class="gform-card">
-            <label class="gform-label">Event Category <span class="required-star">*</span></label>
-            <select class="gform-select" name="category">
-              <option>Technical</option><option>Workshop</option><option>Hackathon</option>
-              <option>Seminar</option><option>Cultural</option><option>Guest Lecture</option>
-              <option>Sports</option><option>Other</option>
-            </select>
-          </div>
+  <label class="gform-label">Event Category <span class="required-star">*</span></label>
+  <select class="gform-select" name="category" required>
+    <option>Technical</option>
+    <option>Hackathon</option>
+    <option>Workshop</option>
+    <option>Seminar</option>
+    <option>Cultural</option>
+    <option>Sports</option>
+    <option>Guest Lecture</option>
+    <option>Bootcamp</option>
+    <option>Other</option>
+  </select>
+</div>
+
+<div class="gform-card">
+  <label class="gform-label">Shortlisting Required?</label>
+
+  <div class="form-check form-switch mt-2">
+    <input
+      class="form-check-input"
+      type="checkbox"
+      role="switch"
+      name="requiresShortlisting"
+      value="true"
+      id="requiresShortlisting"
+      checked
+      style="width: 2.5em; height: 1.25em; cursor:pointer;"
+    />
+    <label class="form-check-label ms-2" for="requiresShortlisting">
+      Enable shortlisting
+    </label>
+  </div>
+
+  <div class="form-text">
+    ON: Registrations require teacher approval.
+    OFF: Students are automatically accepted after registering.
+  </div>
+</div>
 
           <div class="gform-card">
             <label class="gform-label">Event Description <span class="required-star">*</span></label>
@@ -1745,17 +1945,17 @@ async function renderTeacherCreateEvent(area) {
           </div>
 
           <div class="gform-card">
-            <div class="row g-3">
-              <div class="col-md-6">
-                <label class="gform-label">Student Coordinator Name <span class="required-star">*</span></label>
-                <input class="gform-input" name="coordinatorName" placeholder="Student coordinator full name" required />
-              </div>
-              <div class="col-md-6">
-                <label class="gform-label">Student Coordinator Phone <span class="required-star">*</span></label>
-                <input class="gform-input" name="coordinatorPhone" placeholder="10-digit phone number" required />
-              </div>
-            </div>
-          </div>
+  <div class="row g-3">
+    <div class="col-md-6">
+      <label class="gform-label">Student Coordinator Name <span class="optional-tag">(optional)</span></label>
+      <input class="gform-input" name="coordinatorName" placeholder="Student coordinator full name" />
+    </div>
+    <div class="col-md-6">
+      <label class="gform-label">Student Coordinator Phone <span class="optional-tag">(optional)</span></label>
+      <input class="gform-input" name="coordinatorPhone" placeholder="10-digit phone number" />
+    </div>
+  </div>
+</div>
 
           <div class="gform-card">
             <label class="gform-label">Contact Email <span class="required-star">*</span></label>
@@ -1763,11 +1963,13 @@ async function renderTeacherCreateEvent(area) {
           </div>
 
           <!-- ==== SECTION 4: PARTICIPANT SETTINGS ==== -->
-          <div class="gform-section">
-            <div class="gform-section-title"><i class="bi bi-people me-2"></i>Participant Settings</div>
-          </div>
+<div class="gform-section" id="participantSettingsTitle">
+  <div class="gform-section-title">
+    <i class="bi bi-people me-2"></i>Participant Settings
+  </div>
+</div>
 
-          <div class="gform-card">
+<div class="gform-card" id="participantLimitsCard">
             <div class="row g-3">
               <div class="col-6">
                 <label class="gform-label">Maximum Participants <span class="required-star">*</span></label>
@@ -1786,7 +1988,7 @@ async function renderTeacherCreateEvent(area) {
             <input class="gform-input" name="eligibilityCriteria" value="Open to all B.E./B.Tech students of GSSSIETW" required />
           </div>
 
-          <div class="gform-card">
+          <div class="gform-card" id="registrationTypeCard">
             <label class="gform-label">Registration Type <span class="required-star">*</span></label>
             <div class="mt-2 d-flex flex-column gap-2">
               <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:0.88rem;">
@@ -1885,7 +2087,42 @@ async function renderTeacherCreateEvent(area) {
         </form>
       </div>
     `;
+    // Show/hide participant settings based on event category
+const categorySelect = document.querySelector('#createEventForm select[name="category"]');
 
+function updateParticipantSettings() {
+  const isNonCompetitive = [
+    'Guest Lecture',
+    'Bootcamp',
+    'Workshop',
+    'Seminar'
+  ].includes(categorySelect.value);
+
+  document.getElementById('participantSettingsTitle').classList.toggle('d-none', isNonCompetitive);
+  document.getElementById('participantLimitsCard').classList.toggle('d-none', isNonCompetitive);
+  document.getElementById('registrationTypeCard').classList.toggle('d-none', isNonCompetitive);
+  document.getElementById('teamSizeFields').classList.add('d-none');
+
+  // Set the default shortlisting preference based on category
+  const shortlistingToggle = document.getElementById('requiresShortlisting');
+  if (shortlistingToggle) {
+    shortlistingToggle.checked = !isNonCompetitive;
+  }
+
+  const maxParticipantsInput = document.querySelector('[name="maxParticipants"]');
+
+  if (maxParticipantsInput) {
+    maxParticipantsInput.required = !isNonCompetitive;
+  }
+
+  if (isNonCompetitive) {
+    const individualRadio = document.querySelector('input[name="teamEvent"][value="false"]');
+    if (individualRadio) individualRadio.checked = true;
+  }
+}
+
+categorySelect.addEventListener('change', updateParticipantSettings);
+updateParticipantSettings();
     // Render the inline form builder
     renderInlineFormBuilder();
 
@@ -1949,11 +2186,42 @@ function showEditEventModal(ev, venues) {
       </div>
       <div class="gform-card mb-2">
         <label class="gform-label">Category</label>
-        <select class="gform-select" name="category">
-          ${['Technical','Workshop','Hackathon','Seminar','Cultural','Guest Lecture','Sports','Other']
-            .map(c => `<option ${ev.category === c ? 'selected' : ''}>${c}</option>`).join('')}
-        </select>
+        <select class="gform-select" name="category" required>
+  <option>Technical</option>
+  <option>Hackathon</option>
+  <option>Workshop</option>
+  <option>Seminar</option>
+  <option>Cultural</option>
+  <option>Sports</option>
+  <option>Other</option>
+  <option>Guest Lecture</option>
+</select>
       </div>
+
+      <div class="gform-card mb-2">
+        <label class="gform-label">Shortlisting Required?</label>
+        <div class="form-check form-switch mt-2">
+          <input
+            class="form-check-input"
+            type="checkbox"
+            role="switch"
+            name="requiresShortlisting"
+            id="editRequiresShortlisting"
+            ${ev.requiresShortlisting !== undefined
+              ? (ev.requiresShortlisting ? 'checked' : '')
+              : (!['Guest Lecture', 'Bootcamp', 'Workshop', 'Seminar'].includes(ev.category) ? 'checked' : '')}
+            style="width:2.5em;height:1.25em;cursor:pointer;"
+          />
+          <label class="form-check-label ms-2" for="editRequiresShortlisting">
+            Enable shortlisting
+          </label>
+        </div>
+        <div class="form-text">
+          ON: Registrations require teacher approval.
+          OFF: Students are automatically accepted.
+        </div>
+      </div>
+
       <div class="gform-card mb-2">
         <label class="gform-label">Description</label>
         <textarea class="gform-textarea" name="description">${ev.description}</textarea>
@@ -1989,9 +2257,19 @@ function showEditEventModal(ev, venues) {
         <input class="gform-input" name="organizerName" value="${ev.organizerName}" />
       </div>
       <div class="gform-card mb-2">
-        <label class="gform-label">Faculty Coordinator</label>
-        <input class="gform-input" name="facultyCoordinator" value="${ev.facultyCoordinator}" />
-      </div>
+  <label class="gform-label">Faculty Coordinator</label>
+  <input class="gform-input" name="facultyCoordinator" value="${ev.facultyCoordinator || ''}" />
+</div>
+
+<div class="gform-card mb-2">
+  <label class="gform-label">Student Coordinator Name <span class="optional-tag">(optional)</span></label>
+  <input class="gform-input" name="coordinatorName" value="${ev.coordinatorName || ''}" placeholder="Student coordinator full name" />
+</div>
+
+<div class="gform-card mb-2">
+  <label class="gform-label">Student Coordinator Phone <span class="optional-tag">(optional)</span></label>
+  <input class="gform-input" name="coordinatorPhone" value="${ev.coordinatorPhone || ''}" placeholder="10-digit phone number" />
+</div>
       <div class="gform-card mb-2">
         <label class="gform-label">Contact Info</label>
         <input class="gform-input" name="contactInfo" value="${ev.contactInfo}" />
@@ -2042,6 +2320,9 @@ function showEditEventModal(ev, venues) {
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Saving...';
     try {
       const body = Object.fromEntries(new FormData(e.target));
+
+body.requiresShortlisting =
+  document.getElementById('editRequiresShortlisting').checked;
       await apiFetch(`/api/teacher/events/${ev._id}`, { method: 'PUT', body: JSON.stringify(body) });
       modalInstance.hide();
       showToast('Event updated successfully!', 'success');
@@ -2530,7 +2811,14 @@ async function renderTeacherParticipants(area) {
           <div class="col-md-5">
             <label class="form-label">Select Event</label>
             <select class="form-select" id="partEventSelect" onchange="onEventSelectChange()">
-              ${events.map(e => `<option value="${e._id}">${e.title} (${e.eventDate}) — ${e.status}</option>`).join('')}
+              ${events.map(e => `
+  <option
+    value="${e._id}"
+    data-requires-shortlisting="${e.requiresShortlisting !== false}"
+  >
+    ${e.title} (${e.eventDate}) — ${e.status}
+  </option>
+`).join('')}
             </select>
           </div>
           <div class="col-md-7 d-flex gap-2 flex-wrap align-items-end">
@@ -2592,123 +2880,266 @@ function exportParticipants(statusFilter) {
   downloadWithAuth(url);
 }
 
+
 // ---- SHORTLISTING TAB ----
 async function loadEventParticipants() {
   const eventId = document.getElementById('partEventSelect')?.value;
   const container = document.getElementById('shortlistContainer');
-  if (!eventId || !container) return;
-  container.innerHTML = loadingHTML();
-  try {
-    const { registrations } = await apiFetch(`/api/teacher/events/${eventId}/registrations`);
 
-    const shortlisted = registrations.filter(r => ['Shortlisted','Accepted'].includes(r.status));
-    const pending     = registrations.filter(r => !['Shortlisted','Accepted','Rejected'].includes(r.status));
+  if (!eventId || !container) return;
+
+  container.innerHTML = loadingHTML();
+
+  try {
+    const response = await apiFetch(
+      `/api/teacher/events/${eventId}/registrations`
+    );
+
+    const registrations = response.registrations || [];
+    const event = response.event;
+
+    const requiresShortlisting = event?.requiresShortlisting !== false;
+    const isFinalized = event?.shortlistingFinalized === true;
+
+    const shortlisted = registrations.filter(r =>
+      ['Shortlisted', 'Accepted'].includes(r.status)
+    );
+
+    const pending = registrations.filter(r => r.status === 'Pending');
+
+    const notShortlisted = registrations.filter(
+      r => r.status === 'Not Shortlisted'
+    );
+
+    const rejected = registrations.filter(r => r.status === 'Rejected');
 
     const renderRows = (rows) => {
-      let sno = 0; // serial number counter (increments only for leader/individual rows)
+      let sno = 0;
+
       return rows.map(r => {
-      const isShortlisted = ['Shortlisted','Accepted'].includes(r.status);
-      const hasFormData   = r.membersFormData && r.membersFormData.length > 0;
-      const isTeam        = r.isTeamRegistration && r.teamMembers?.length;
-      sno++;
+        const isShortlisted = ['Shortlisted', 'Accepted'].includes(r.status);
+        const hasFormData = r.membersFormData && r.membersFormData.length > 0;
+        const isTeam = r.isTeamRegistration && r.teamMembers?.length;
+        const visibleTeamMembers = isTeam
+  ? r.teamMembers.filter(m => m.invitationStatus === 'Accepted')
+  : [];
 
-      // Leader / individual row
-      let html = `
-        <tr id="row-${r._id}" style="${isTeam ? 'background:#FAFAFA;' : ''}">
-          <td class="text-center text-muted" style="width:36px;font-size:0.8rem;">${sno}</td>
-          <td class="text-center" style="width:40px;">
-            <input type="checkbox" class="form-check-input reg-checkbox" value="${r._id}"
-                   ${isShortlisted ? 'checked' : ''}
-                   onchange="updateSelectAllState(); updateSelCount();" />
-          </td>
-          <td>
-            <div class="fw-semibold" style="font-size:0.88rem;">
-              ${isTeam ? '<span class="badge bg-primary me-1" style="font-size:0.65rem;">LEADER</span>' : ''}
-              ${r.student.fullName}
-            </div>
-            <div style="font-size:0.72rem;color:#9E9E9E;">${r.student.email}</div>
-          </td>
-          <td>
-            <code style="font-size:0.78rem;color:var(--primary);">${r.student.usn}</code>
-            <div style="font-size:0.72rem;color:#9E9E9E;">${r.student.department} / Sem ${r.student.semester}</div>
-          </td>
-          <td>
-            ${isTeam
-              ? `<span class="fw-semibold" style="font-size:0.8rem;color:var(--primary);">${r.teamName || 'Team'}</span>
-                 <div style="font-size:0.72rem;color:#9E9E9E;">${r.teamMembers.length + 1} members</div>`
-              : '<span class="text-muted" style="font-size:0.78rem;">Individual</span>'}
-          </td>
-          <td id="status-${r._id}">${getStatusBadge(r.status)}</td>
-          <td>
-            ${hasFormData
-              ? `<button class="btn btn-outline-secondary btn-sm py-0" onclick='showMemberFormData(${JSON.stringify(r.membersFormData).replace(/'/g,"&#39;")}, "${r.teamName || ''}")'>
-                   <i class="bi bi-eye"></i>
-                 </button>`
-              : ''}
-          </td>
-        </tr>`;
+        sno++;
 
-      // Team member sub-rows
-      if (isTeam) {
-        r.teamMembers.forEach((m, idx) => {
-          html += `
-            <tr style="background:#F8F4FF;">
-              <td class="text-center text-muted" style="font-size:0.75rem;color:#CE93D8!important;">${sno}.${idx + 2}</td>
-              <td class="text-center" style="padding-left:20px;">
-                <i class="bi bi-arrow-return-right text-muted" style="font-size:0.8rem;"></i>
-              </td>
-              <td>
-                <div style="font-size:0.85rem;padding-left:8px;">
-                  <span class="badge bg-light text-dark border me-1" style="font-size:0.65rem;">MEMBER ${idx + 2}</span>
-                  ${m.name || '—'}
-                </div>
-                <div style="font-size:0.72rem;color:#9E9E9E;padding-left:8px;">${m.email || ''}</div>
-              </td>
-              <td>
-                <code style="font-size:0.78rem;color:var(--primary);">${m.usn}</code>
-              </td>
-              <td>
-                <span style="font-size:0.78rem;color:#9E9E9E;">${r.teamName || 'Team'}</span>
-              </td>
-              <td colspan="2">
-                <span class="badge bg-secondary" style="font-size:0.72rem;">Follows Team Status</span>
-              </td>
-            </tr>`;
-        });
-      }
+        let html = `
+          <tr id="row-${r._id}" style="${isTeam ? 'background:#FAFAFA;' : ''}">
+            <td class="text-center text-muted" style="font-size:0.75rem;">
+              ${sno}
+            </td>
 
-      return html;
-    }).join('');
-    }; // end renderRows
+            ${requiresShortlisting ? `
+              <td class="text-center" style="width:40px;">
+                <input type="checkbox"
+                       class="form-check-input reg-checkbox"
+                       value="${r._id}"
+                       ${isShortlisted ? 'checked' : ''}
+                       ${isFinalized ? 'disabled' : ''}
+                       onchange="updateSelectAllState(); updateSelCount();" />
+              </td>
+            ` : ''}
+
+            <td>
+              <div class="fw-semibold" style="font-size:0.88rem;">
+                ${isTeam ? '<span class="badge bg-primary me-1" style="font-size:0.65rem;">LEADER</span>' : ''}
+                ${r.student?.fullName || 'Student unavailable'}
+              </div>
+              <div style="font-size:0.72rem;color:#9E9E9E;">
+                ${r.student?.email || ''}
+              </div>
+            </td>
+
+            <td>
+              <code style="font-size:0.78rem;color:var(--primary);">
+                ${r.student?.usn || '—'}
+              </code>
+              <div style="font-size:0.72rem;color:#9E9E9E;">
+                ${r.student?.department || ''} / Sem ${r.student?.semester || ''}
+              </div>
+            </td>
+
+            <td>
+              ${isTeam
+                ? `<span class="fw-semibold" style="font-size:0.8rem;color:var(--primary);">
+                     ${r.teamName || 'Team'}
+                   </span>
+                   <div style="font-size:0.72rem;color:#9E9E9E;">
+${visibleTeamMembers.length + 1} members                   </div>`
+                : '<span class="text-muted" style="font-size:0.78rem;">Individual</span>'}
+            </td>
+
+            <td id="status-${r._id}">
+              ${getStatusBadge(r.status)}
+            </td>
+
+            <td>
+              ${hasFormData
+                ? `<button class="btn btn-outline-secondary btn-sm py-0"
+                           onclick='showMemberFormData(${JSON.stringify(r.membersFormData).replace(/'/g, "&#39;")}, "${r.teamName || ''}")'>
+                     <i class="bi bi-eye"></i>
+                   </button>`
+                : ''}
+            </td>
+          </tr>
+        `;
+
+        // Team member sub-rows
+        if (isTeam) {
+visibleTeamMembers.forEach((m, idx) => {
+              html += `
+              <tr style="background:#F8F4FF;">
+                <td class="text-center text-muted"
+                    style="font-size:0.75rem;color:#CE93D8!important;">
+                  ${sno}.${idx + 2}
+                </td>
+
+                ${requiresShortlisting ? `
+                  <td class="text-center" style="padding-left:20px;">
+                    <i class="bi bi-arrow-return-right text-muted"
+                       style="font-size:0.8rem;"></i>
+                  </td>
+                ` : ''}
+
+                <td>
+                  <div style="font-size:0.85rem;padding-left:8px;">
+                    <span class="badge bg-light text-dark border me-1"
+                          style="font-size:0.65rem;">
+                      MEMBER ${idx + 2}
+                    </span>
+                    ${m.name || '—'}
+                  </div>
+                  <div style="font-size:0.72rem;color:#9E9E9E;padding-left:8px;">
+                    ${m.email || ''}
+                  </div>
+                </td>
+
+                <td>
+                  <code style="font-size:0.78rem;color:var(--primary);">
+                    ${m.usn || '—'}
+                  </code>
+                </td>
+
+                <td>
+                  <span style="font-size:0.78rem;color:#9E9E9E;">
+                    ${r.teamName || 'Team'}
+                  </span>
+                </td>
+
+                <td colspan="2">
+                  <span class="badge bg-secondary" style="font-size:0.72rem;">
+                    Follows Team Status
+                  </span>
+                </td>
+              </tr>
+            `;
+          });
+        }
+
+        return html;
+      }).join('');
+    };
 
     container.innerHTML = `
-      <div class="d-flex flex-wrap gap-2 align-items-center mb-3 p-2 rounded-3"
+      <div class="d-flex flex-wrap gap-2 align-items-center mb-3 p-3 rounded-3"
            style="background:#F3E5F5;border:1px solid #CE93D8;">
-        <div class="d-flex align-items-center gap-2">
-          <input type="checkbox" class="form-check-input" id="selectAllChk" style="width:18px;height:18px;"
-                 onchange="toggleSelectAll(this)" />
-          <label for="selectAllChk" class="fw-semibold mb-0" style="font-size:0.85rem;color:var(--primary-dark);">Select All</label>
-        </div>
-        <div class="vr" style="height:28px;"></div>
-        <button class="btn btn-success btn-sm fw-semibold" onclick="bulkShortlist('${eventId}', true)">
-          <i class="bi bi-check2-all me-1"></i>Shortlist Selected
-        </button>
-        <button class="btn btn-outline-danger btn-sm" onclick="bulkShortlist('${eventId}', false)">
-          <i class="bi bi-x-circle me-1"></i>Remove Shortlist
-        </button>
-        <span id="selCount" class="text-muted ms-1" style="font-size:0.8rem;">0 selected</span>
-        <span class="ms-auto text-muted" style="font-size:0.78rem;">
-          Total: <strong>${registrations.length}</strong> &nbsp;|&nbsp;
-          Shortlisted: <strong>${shortlisted.length}</strong> &nbsp;|&nbsp;
-          Pending: <strong>${pending.length}</strong>
-        </span>
+
+        ${requiresShortlisting ? `
+          <div class="d-flex flex-wrap align-items-center gap-2 w-100">
+
+            ${!isFinalized ? `
+              <div class="d-flex align-items-center gap-2">
+                <input type="checkbox"
+                       class="form-check-input"
+                       id="selectAllChk"
+                       style="width:18px;height:18px;"
+                       onchange="toggleSelectAll(this)" />
+
+                <label for="selectAllChk"
+                       class="fw-semibold mb-0"
+                       style="font-size:0.85rem;color:var(--primary-dark);">
+                  Select All
+                </label>
+              </div>
+
+              <div class="vr" style="height:28px;"></div>
+
+              <button class="btn btn-success btn-sm fw-semibold"
+                      onclick="bulkShortlist('${eventId}', true)">
+                <i class="bi bi-check2-all me-1"></i>
+                Shortlist Selected
+              </button>
+
+              <button class="btn btn-outline-danger btn-sm"
+                      onclick="bulkShortlist('${eventId}', false)">
+                <i class="bi bi-x-circle me-1"></i>
+                Remove Shortlist
+              </button>
+
+              <button class="btn btn-primary btn-sm fw-semibold ms-auto"
+                      onclick="finalizeShortlisting('${eventId}')">
+                <i class="bi bi-lock-fill me-1"></i>
+                Finalize Shortlisting
+              </button>
+            ` : `
+              <div class="d-flex flex-wrap align-items-center gap-2 w-100">
+                <span class="badge bg-success">
+                  <i class="bi bi-check-circle-fill me-1"></i>
+                  Shortlisting Finalized
+                </span>
+
+                <span class="text-muted" style="font-size:0.8rem;">
+                  Status changes are locked.
+                </span>
+
+                <button class="btn btn-warning btn-sm fw-semibold ms-auto"
+                        onclick="reopenShortlisting('${eventId}')">
+                  <i class="bi bi-unlock-fill me-1"></i>
+                  Reopen Shortlisting
+                </button>
+              </div>
+            `}
+          </div>
+
+          <div class="d-flex flex-wrap gap-3 mt-2 w-100"
+               style="font-size:0.8rem;">
+            <span>Total: <strong>${registrations.length}</strong></span>
+            <span class="text-success">
+              Shortlisted: <strong>${shortlisted.length}</strong>
+            </span>
+            <span class="text-primary">
+              Pending: <strong>${pending.length}</strong>
+            </span>
+            <span class="text-danger">
+              Not Shortlisted: <strong>${notShortlisted.length}</strong>
+            </span>
+            <span class="text-muted">
+              Rejected: <strong>${rejected.length}</strong>
+            </span>
+          </div>
+        ` : `
+          <span class="text-success fw-semibold" style="font-size:0.85rem;">
+            <i class="bi bi-check-circle-fill me-1"></i>
+            Shortlisting disabled — registrations are automatically accepted.
+          </span>
+
+          <span class="ms-auto text-muted" style="font-size:0.78rem;">
+            Total: <strong>${registrations.length}</strong>
+            &nbsp;|&nbsp;
+            Accepted: <strong>${registrations.filter(r => r.status === 'Accepted').length}</strong>
+          </span>
+        `}
       </div>
+
       <div class="table-responsive">
         <table class="table table-hover align-middle" style="font-size:0.83rem;">
           <thead style="background:#F3E5F5;">
             <tr>
               <th style="width:36px;font-size:0.78rem;">Si.No</th>
-              <th style="width:40px;"></th>
+              ${requiresShortlisting ? '<th style="width:40px;"></th>' : ''}
               <th>Name</th>
               <th>USN / Dept</th>
               <th>Team</th>
@@ -2716,18 +3147,82 @@ async function loadEventParticipants() {
               <th>Details</th>
             </tr>
           </thead>
+
           <tbody>
             ${registrations.length
               ? renderRows(registrations)
-              : `<tr><td colspan="7">${emptyState('bi-person-x', 'No registrations yet.')}</td></tr>`}
+              : `<tr>
+                   <td colspan="${requiresShortlisting ? 7 : 6}">
+                     ${emptyState('bi-person-x', 'No registrations yet.')}
+                   </td>
+                 </tr>`
+            }
           </tbody>
         </table>
-      </div>`;
+      </div>
+    `;
 
-    updateSelectAllState();
-    updateSelCount();
+    if (requiresShortlisting && !isFinalized) {
+      updateSelectAllState();
+      updateSelCount();
+    }
+
   } catch (err) {
-    container.innerHTML = `<div class="alert alert-danger">${err.message}</div>`;
+    container.innerHTML = `
+      <div class="alert alert-danger">${err.message}</div>
+    `;
+  }
+}
+
+
+// Finalize shortlisting
+async function finalizeShortlisting(eventId) {
+  const confirmed = confirm(
+    'Are you sure you want to finalize shortlisting?\n\n' +
+    'All remaining Pending registrations will be marked as Not Shortlisted.\n' +
+    'You can reopen shortlisting later.'
+  );
+
+  if (!confirmed) return;
+
+  try {
+    const response = await apiFetch(
+      `/api/teacher/events/${eventId}/registrations/finalize-shortlisting`,
+      { method: 'PUT' }
+    );
+
+    alert(response.message || 'Shortlisting finalized successfully.');
+
+    await loadEventParticipants();
+
+  } catch (err) {
+    alert(err.message || 'Unable to finalize shortlisting.');
+  }
+}
+
+
+// Reopen shortlisting
+async function reopenShortlisting(eventId) {
+  const confirmed = confirm(
+    'Are you sure you want to reopen shortlisting?\n\n' +
+    'All Not Shortlisted registrations will return to Pending.\n' +
+    'Teachers will be able to shortlist students again.'
+  );
+
+  if (!confirmed) return;
+
+  try {
+    const response = await apiFetch(
+      `/api/teacher/events/${eventId}/registrations/reopen-shortlisting`,
+      { method: 'PUT' }
+    );
+
+    alert(response.message || 'Shortlisting reopened successfully.');
+
+    await loadEventParticipants();
+
+  } catch (err) {
+    alert(err.message || 'Unable to reopen shortlisting.');
   }
 }
 
@@ -2809,20 +3304,14 @@ async function loadAttendanceTab() {
     container.innerHTML = `
       <div class="row g-3">
         <!-- LEFT: Search & mark attendance -->
-        <div class="col-md-6">
-          <div class="border rounded-3 p-3 h-100" style="border-color:#E8D5F5!important;">
-            <div class="fw-bold mb-2" style="color:var(--primary-dark);font-size:0.95rem;">
-              <i class="bi bi-search me-2"></i>Search Shortlisted Participant
-            </div>
-            <input class="form-control mb-3" id="attSearch"
-                   placeholder="Search by name or USN..."
-                   oninput="filterAttendanceList()" />
-            <div id="attSearchResults" style="max-height:420px;overflow-y:auto;">
-              ${renderAttRows(allParticipants, attMap, attMapByUsn, eventId)}
-            </div>
-          </div>
-        </div>
-
+<div class="col-md-6">
+  <label class="gform-label">Student Coordinator Name <span class="optional-tag">(optional)</span></label>
+  <input class="gform-input" name="coordinatorName" placeholder="Student coordinator full name" />
+</div>
+<div class="col-md-6">
+  <label class="gform-label">Student Coordinator Phone <span class="optional-tag">(optional)</span></label>
+  <input class="gform-input" name="coordinatorPhone" placeholder="10-digit phone number" />
+</div>
         <!-- RIGHT: Attendance summary -->
         <div class="col-md-6">
           <div class="border rounded-3 p-3 h-100" style="border-color:#E8D5F5!important;">
@@ -2951,26 +3440,57 @@ function updateSelCount() {
   if (el) el.textContent = n + ' selected';
 }
 
+
+function toggleSelectAll(masterCheckbox) {
+  const checkboxes = document.querySelectorAll('.reg-checkbox');
+
+  checkboxes.forEach(checkbox => {
+    checkbox.checked = masterCheckbox.checked;
+  });
+
+  updateSelectAllState();
+  updateSelCount();
+}
+
+
 async function bulkShortlist(eventId, shortlist) {
   const checked = document.querySelectorAll('.reg-checkbox:checked');
-  if (!checked.length) { showToast('Select at least one student.', 'warning'); return; }
+
+  if (!checked.length) {
+    showToast('Select at least one student.', 'warning');
+    return;
+  }
 
   const regIds = Array.from(checked).map(c => c.value);
   const newStatus = shortlist ? 'Shortlisted' : 'Pending';
+
   const confirmMsg = shortlist
-    ? `Shortlist ${regIds.length} student(s)? They will be notified by email.`
+    ? `Shortlist ${regIds.length} student(s)? Only newly shortlisted students will be notified by email.`
     : `Remove shortlist from ${regIds.length} student(s)?`;
+
   if (!confirm(confirmMsg)) return;
 
   try {
-    await apiFetch(`/api/teacher/events/${eventId}/registrations/bulk-shortlist`, {
-      method: 'PUT',
-      body: JSON.stringify({ regIds, status: newStatus })
-    });
-    showToast(`${regIds.length} student(s) ${shortlist ? 'shortlisted' : 'removed from shortlist'} successfully.`, 'success');
+    const response = await apiFetch(
+      `/api/teacher/events/${eventId}/registrations/bulk-shortlist`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ regIds, status: newStatus })
+      }
+    );
+
+    showToast(
+      response.message || 'Registration status updated successfully.',
+      'success'
+    );
+
     loadEventParticipants();
-  } catch (err) { showToast(err.message, 'danger'); }
+
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
 }
+
 
 async function onRegCheckbox(chk, eventId) {
   updateSelectAllState();
@@ -3552,7 +4072,7 @@ async function renderStudentBrowse(area) {
           <select class="form-select" id="evCat" onchange="filterStudentEvents()">
             <option value="All">All Categories</option>
             <option>Technical</option><option>Workshop</option><option>Hackathon</option>
-            <option>Seminar</option><option>Cultural</option><option>Guest Lecture</option>
+            <option>Seminar</option><option>Cultural</option><option>Guest Lecture</option><option>Bootcamp</option>
           </select>
         </div>
         <div class="col-md-3">
@@ -3585,6 +4105,11 @@ async function filterStudentEvents() {
   try {
     const params = new URLSearchParams({ search, category, date });
     const { events } = await apiFetch(`/api/student/events?${params}`);
+    
+    // Display recently created events first
+events.sort((a, b) => {
+  return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+});
 
     if (!events.length) {
       grid.innerHTML = `<div class="col-12">${emptyState('bi-calendar-x', 'No events match your search. Try different filters.')}</div>`;
@@ -3592,7 +4117,7 @@ async function filterStudentEvents() {
     }
 
     grid.innerHTML = events.map(ev => `
-      <div class="col-md-6">
+      <div class="col-12 col-md-6 col-xl-4">
         <div class="event-card">
           <div class="event-card-top">
             <div class="d-flex justify-content-between align-items-start">
@@ -3663,6 +4188,10 @@ function openRegisterModal(eventId, title, isTeam, teamMin, teamMax) {
     window._regTeamMin     = teamMin;
     window._regTeamMax     = teamMax;
     window._regEventId     = eventId;
+    window._regRequiresShortlisting = ev ? ev.requiresShortlisting !== false : true;
+    console.log('Registration event:', eventId);
+console.log('Shortlisting value from API:', ev?.requiresShortlisting);
+console.log('Shortlisting value stored:', window._regRequiresShortlisting);
     window._regMemberCount = isTeam ? teamMin : 1;
     openModal('Register — ' + title, buildRegFormHTML(), 'modal-xl');
     document.querySelector('#dynamicModal .modal-dialog').style.maxWidth = '700px';
@@ -3673,6 +4202,7 @@ function openRegisterModal(eventId, title, isTeam, teamMin, teamMax) {
     window._regTeamMin = teamMin;
     window._regTeamMax = teamMax;
     window._regEventId = eventId;
+    window._regRequiresShortlisting = true;
     window._regMemberCount = isTeam ? teamMin : 1;
     openModal('Register — ' + title, buildRegFormHTML(), 'modal-xl');
     document.querySelector('#dynamicModal .modal-dialog').style.maxWidth = '700px';
@@ -3884,20 +4414,24 @@ async function submitRegForm() {
 
   try {
     await apiFetch('/api/student/events/' + eventId + '/register', { method: 'POST', body: JSON.stringify(body) });
-    showRegSuccess(isTeam, memberCount);
+    showRegSuccess(isTeam, memberCount, window._regRequiresShortlisting);
   } catch (err) {
     showToast(err.message, 'danger');
     if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-person-check me-2"></i>Submit Registration'; }
   }
 }
 
-function showRegSuccess(isTeam, memberCount) {
-  var whatsapp = window._regWhatsapp || '';
+function showRegSuccess(isTeam, memberCount, requiresShortlisting) {  var whatsapp = window._regWhatsapp || '';
   var html = '<div style="text-align:center;padding:20px 12px;">';
   html += '<div style="font-size:3.5rem;margin-bottom:8px;">&#127881;</div>';
   html += '<h5 style="color:var(--primary-dark);font-weight:800;margin-bottom:6px;">Registration Successful!</h5>';
+  if (requiresShortlisting) {
   html += '<p style="color:#546E7A;font-size:0.88rem;margin-bottom:20px;">Your registration is submitted and pending review.<br/>';
   html += 'You will be notified once ' + (isTeam ? 'your team is' : 'you are') + ' shortlisted.</p>';
+} else {
+  html += '<p style="color:#546E7A;font-size:0.88rem;margin-bottom:20px;">Your registration has been confirmed successfully.<br/>';
+  html += 'We look forward to seeing you at the event!</p>';
+}
 
   if (isTeam) {
     html += '<div style="background:#E8F5E9;border:1px solid #A5D6A7;border-radius:8px;padding:12px 16px;margin-bottom:16px;text-align:left;">';
@@ -4050,49 +4584,361 @@ async function gfrSubmitFeedback(eventId, customFields) {
     if (btn) { btn.disabled = false; btn.innerHTML = '<i class="bi bi-send me-2"></i>Submit Feedback & Unlock Certificate'; }
   }
 }
+
 async function renderStudentRegistrations(area) {
   try {
-    const { registrations, attendanceHistory } = await apiFetch('/api/student/overview');
+    const {
+  registrations = [],
+  attendanceHistory = [],
+  teamInvitations = [],
+  teamMemberships = []
+} = await apiFetch('/api/student/overview');
+
+    const displayRegistrations = [
+  ...registrations.map(r => ({
+    ...r,
+    isTeamMembership: false
+  })),
+  ...teamMemberships.map(r => ({
+    ...r,
+    isTeamMembership: true
+  }))
+];
+
+displayRegistrations.sort((a, b) => {
+  return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+});
+
     const attMap = {};
-    attendanceHistory.forEach(a => { attMap[String(a.event?._id || a.event)] = a; });
+    attendanceHistory.forEach(a => {
+      attMap[String(a.event?._id || a.event)] = a;
+    });
+
+    // Pending invitations received by this student
+    const invitationsHTML = teamInvitations.length
+      ? teamInvitations.map(inv => `
+          <div class="border rounded p-3 mb-3">
+            <div class="fw-semibold">${inv.event?.title || 'Event'}</div>
+
+            <div class="text-muted small mb-2">
+              Invited by: ${inv.student?.fullName || 'Team Leader'}
+              ${inv.student?.usn ? `(${inv.student.usn})` : ''}
+            </div>
+
+            <div class="d-flex gap-2">
+              <button class="btn btn-success btn-sm"
+                type="button"
+                data-team-action="Accept"
+                data-registration-id="${inv._id}">
+                <i class="bi bi-check-circle me-1"></i>Accept
+              </button>
+
+              <button class="btn btn-outline-danger btn-sm"
+                type="button"
+                data-team-action="Decline"
+                data-registration-id="${inv._id}">
+                <i class="bi bi-x-circle me-1"></i>Decline
+              </button>
+            </div>
+          </div>
+        `).join('')
+      : '<p class="text-muted small mb-0">No pending team invitations.</p>';
+
+    // Existing registrations and team leader controls
+    const registrationsHTML = displayRegistrations.length
+  ? displayRegistrations.map(r => {
+          const att = attMap[String(r.event?._id)];
+
+          const teamMembers = r.teamMembers || [];
+          const pendingCount = teamMembers.filter(
+            m => m.invitationStatus === 'Pending'
+          ).length;
+
+          const acceptedCount = 1 + teamMembers.filter(
+            m => m.invitationStatus === 'Accepted'
+          ).length;
+
+         const teamInfo = r.isTeamRegistration
+  ? `
+      <div style="font-size:0.78rem;">
+        <strong>${r.teamName || 'Team'}</strong><br/>
+
+        ${
+          r.isTeamMembership
+            ? `Leader: ${r.student?.fullName || 'Team Leader'}
+               ${r.student?.usn ? `(${r.student.usn})` : ''}`
+            : 'Leader (You)'
+        }
+
+        ${teamMembers.map(m => `
+          <div class="mt-1">
+            ${m.name || m.usn || 'Member'}
+            (${m.usn || 'No USN'})
+            <br/>
+            ${getStatusBadge(m.invitationStatus || 'Pending')}
+          </div>
+        `).join('')}
+
+        <div class="mt-2">
+          <strong>Accepted team size:</strong> ${acceptedCount}
+        </div>
+
+        <div class="mt-1">
+          <strong>Team status:</strong>
+          ${getStatusBadge(r.teamStatus || 'InvitationsPending')}
+        </div>
+      </div>
+    `
+  : '<span class="text-muted small">Individual</span>';
+
+          let leaderControls = '';
+
+          if (
+  r.isTeamRegistration &&
+  !r.isTeamMembership &&
+  ['AwaitingLeaderConfirmation', 'NeedsReplacement'].includes(r.teamStatus)
+) {
+            if (pendingCount > 0) {
+              leaderControls = `
+                <div class="alert alert-info mt-2 mb-0 small">
+                  Waiting for ${pendingCount} team member(s) to respond.
+                </div>
+              `;
+            } else {
+              leaderControls = `
+                <div class="mt-2">
+                  ${
+                    r.teamStatus === 'AwaitingLeaderConfirmation'
+                      ? `
+                        <button class="btn btn-success btn-sm mb-2"
+                          type="button"
+                          data-leader-decision="Continue"
+                          data-registration-id="${r._id}">
+                          <i class="bi bi-check-circle me-1"></i>
+                          Continue with Current Team
+                        </button>
+                      `
+                      : `
+                        <div class="alert alert-warning small mb-2">
+                          Your accepted team size is below the required minimum.
+                          Add a replacement member to continue.
+                        </div>
+                      `
+                  }
+
+                  ${
+                    r.leaderDecision !== 'Replace'
+                      ? `
+                        <button class="btn btn-outline-primary btn-sm"
+                          type="button"
+                          data-leader-decision="Replace"
+                          data-registration-id="${r._id}">
+                          <i class="bi bi-person-plus me-1"></i>
+                          Add Replacement
+                        </button>
+                      `
+                      : `
+                        <form class="replacement-form mt-2"
+                          data-registration-id="${r._id}">
+
+                          <div class="mb-2">
+                            <input type="text"
+                              class="form-control form-control-sm"
+                              name="usn"
+                              placeholder="Replacement student USN"
+                              required>
+                          </div>
+
+                          <div class="mb-2">
+                            <input type="email"
+                              class="form-control form-control-sm"
+                              name="email"
+                              placeholder="Replacement student email"
+                              required>
+                          </div>
+
+                          <button type="submit"
+                            class="btn btn-primary btn-sm">
+                            <i class="bi bi-send me-1"></i>
+                            Send Invitation
+                          </button>
+                        </form>
+                      `
+                  }
+                </div>
+              `;
+            }
+          }
+
+          return `
+            <tr>
+              <td class="fw-semibold">
+                ${r.event?.title || '—'}
+              </td>
+
+              <td>
+                <div>${r.event?.eventDate || '—'}</div>
+                <div class="text-muted" style="font-size:0.75rem;">
+                  ${r.event?.venue?.name || ''}
+                </div>
+              </td>
+
+              <td>
+                ${teamInfo}
+                ${leaderControls}
+              </td>
+
+              <td>
+                ${getStatusBadge(r.event?.status || 'Unknown')}
+              </td>
+
+              <td>
+                ${getStatusBadge(r.status)}
+              </td>
+
+              <td>
+                ${att
+                  ? `${getStatusBadge(att.status)}
+                     <div class="text-muted" style="font-size:0.72rem;">
+                       ${new Date(att.markedAt).toLocaleString()}
+                     </div>`
+                  : '<span class="text-muted small">Not Marked</span>'
+                }
+              </td>
+            </tr>
+          `;
+        }).join('')
+      : `
+          <tr>
+            <td colspan="6">
+              ${emptyState('bi-ticket', 'No registrations yet.')}
+            </td>
+          </tr>
+        `;
 
     area.innerHTML = `
+      <div class="panel-card mb-4">
+        <div class="panel-card-title">
+          <i class="bi bi-people"></i>Team Invitations
+        </div>
+
+        ${invitationsHTML}
+      </div>
+
       <div class="panel-card">
-        <div class="panel-card-title"><i class="bi bi-ticket-perforated"></i>My Registered Events</div>
+        <div class="panel-card-title">
+          <i class="bi bi-ticket-perforated"></i>My Registered Events
+        </div>
+
         <div class="table-responsive">
           <table class="table table-hover align-middle">
             <thead>
-              <tr><th>Event</th><th>Date &amp; Venue</th><th>Team</th><th>Event Status</th><th>Registration</th><th>Attendance</th></tr>
+              <tr>
+                <th>Event</th>
+                <th>Date &amp; Venue</th>
+                <th>Team</th>
+                <th>Event Status</th>
+                <th>Registration</th>
+                <th>Attendance</th>
+              </tr>
             </thead>
-            <tbody>
-              ${registrations.length ? registrations.map(r => {
-                const att = attMap[String(r.event?._id)];
-                const teamInfo = r.isTeamRegistration
-                  ? `<div style="font-size:0.78rem;"><strong>${r.teamName || 'Team'}</strong><br/>${(r.teamMembers||[]).map(m => m.usn).join(', ')}</div>`
-                  : '<span class="text-muted small">Individual</span>';
-                return `
-                  <tr>
-                    <td class="fw-semibold">${r.event?.title || '—'}</td>
-                    <td>
-                      <div>${r.event?.eventDate || '—'}</div>
-                      <div class="text-muted" style="font-size:0.75rem;">${r.event?.venue?.name || ''}</div>
-                    </td>
-                    <td>${teamInfo}</td>
-                    <td>${getStatusBadge(r.event?.status || 'Unknown')}</td>
-                    <td>${getStatusBadge(r.status)}</td>
-                    <td>${att
-                      ? `${getStatusBadge(att.status)}<div class="text-muted" style="font-size:0.72rem;">${new Date(att.markedAt).toLocaleString()}</div>`
-                      : '<span class="text-muted small">Not Marked</span>'
-                    }</td>
-                  </tr>`;
-              }).join('') : `<tr><td colspan="6">${emptyState('bi-ticket', 'No registrations yet.')}</td></tr>`}
-            </tbody>
+
+            <tbody>${registrationsHTML}</tbody>
           </table>
         </div>
       </div>
     `;
-  } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
+
+    // Accept / Decline invitation
+    area.querySelectorAll('[data-team-action]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const action = btn.dataset.teamAction;
+        const registrationId = btn.dataset.registrationId;
+
+        btn.disabled = true;
+
+        try {
+          const res = await apiFetch(
+            `/api/student/team-invitations/${registrationId}/respond`,
+            {
+              method: 'POST',
+              body: JSON.stringify({ action })
+            }
+          );
+
+          showToast(res.message, 'success');
+          await renderStudentRegistrations(area);
+
+        } catch (err) {
+          showToast(err.message, 'danger');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // Team leader: Continue or Add Replacement
+    area.querySelectorAll('[data-leader-decision]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const decision = btn.dataset.leaderDecision;
+        const registrationId = btn.dataset.registrationId;
+
+        btn.disabled = true;
+
+        try {
+          const res = await apiFetch(
+            `/api/student/team-invitations/${registrationId}/leader-decision`,
+            {
+              method: 'POST',
+              body: JSON.stringify({ decision })
+            }
+          );
+
+          showToast(res.message, 'success');
+          await renderStudentRegistrations(area);
+
+        } catch (err) {
+          showToast(err.message, 'danger');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // Send replacement invitation
+    area.querySelectorAll('.replacement-form').forEach(form => {
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+
+        const registrationId = form.dataset.registrationId;
+        const usn = form.querySelector('[name="usn"]').value.trim();
+        const email = form.querySelector('[name="email"]').value.trim();
+
+        const submitBtn = form.querySelector('button[type="submit"]');
+        submitBtn.disabled = true;
+
+        try {
+          const res = await apiFetch(
+            `/api/student/team-invitations/${registrationId}/replacement`,
+            {
+              method: 'POST',
+              body: JSON.stringify({ usn, email })
+            }
+          );
+
+          showToast(res.message, 'success');
+          await renderStudentRegistrations(area);
+
+        } catch (err) {
+          showToast(err.message, 'danger');
+          submitBtn.disabled = false;
+        }
+      });
+    });
+
+  } catch (err) {
+    area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`;
+  }
 }
+
 
 function renderStudentQR(area) {
   area.innerHTML = `

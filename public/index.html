@@ -54,9 +54,9 @@
   <label class="form-label">Portal Role</label>
   <select class="form-select" id="loginRole" required onchange="handleRoleChange(this.value)">
     <option value="" selected disabled>-- Select Role --</option>
-    <option value="student">Student Portal</option>
-    <option value="teacher">Teacher / Faculty Portal</option>
     <option value="admin">Administrator Panel</option>
+    <option value="teacher">Teacher / Faculty Portal</option>
+    <option value="student">Student Portal</option>
   </select>
 </div>
 <div id="loginCredentials" class="d-none"></div>
@@ -75,7 +75,6 @@
         </div>
         <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
           Sign In to Portal
-          </div>
         </button>
       </form>
 
