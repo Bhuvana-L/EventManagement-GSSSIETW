@@ -105,21 +105,45 @@ router.get('/events/:id/rules', protect, async (req, res) => {
 });
 
 // Download Verified Student Certificate (PDF)
+// Download Verified Student Certificate (PDF)
 router.get('/certificates/:certId/download', protect, async (req, res) => {
   try {
-    const cert = await Certificate.findOne({ certificateId: req.params.certId });
-    if (!cert) return res.status(404).json({ success: false, message: 'Certificate not found' });
+    const cert = await Certificate.findOne({
+      certificateId: req.params.certId
+    }).populate('event');
 
-    if (req.userRole === 'student' && String(cert.student) !== String(req.user._id)) {
-      return res.status(403).json({ success: false, message: 'Unauthorized access to certificate' });
+    if (!cert) {
+      return res.status(404).json({
+        success: false,
+        message: 'Certificate not found'
+      });
     }
 
-    generateCertificatePDF(cert, res);
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    if (
+      req.userRole === 'student' &&
+      String(cert.student) !== String(req.user._id)
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Unauthorized access to certificate'
+      });
+    }
+
+    await generateCertificatePDF(cert, res);
+
+    } catch (err) {
+    console.error('Certificate download error:', err);
+
+    if (res.headersSent || res.writableEnded) {
+      return res.destroy(err);
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: err.message
+    });
   }
 });
-
 // In-App Notifications
 router.get('/notifications', protect, async (req, res) => {
   const notifications = await Notification.find({

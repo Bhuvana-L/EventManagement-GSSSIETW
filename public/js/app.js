@@ -446,33 +446,38 @@ async function renderAdminOverview(area) {
         <div class="col-lg-6">
           <div class="panel-card">
             <div class="panel-card-title"><i class="bi bi-graph-up text-primary"></i>Monthly Events Conducted</div>
-            <canvas id="chartMonthly" height="220"></canvas>
+            <div style="height: 180px; position: relative;">
+  <canvas id="chartMonthly"></canvas>
+</div>
           </div>
         </div>
         <div class="col-lg-6">
           <div class="panel-card">
             <div class="panel-card-title"><i class="bi bi-pie-chart text-danger"></i>Venue Booking Status</div>
-            <canvas id="chartBookings" height="220"></canvas>
-          </div>
+<div style="height: 180px; position: relative;">
+  <canvas id="chartBookings"></canvas>
+</div>          </div>
         </div>
         <div class="col-lg-6">
           <div class="panel-card">
             <div class="panel-card-title"><i class="bi bi-bar-chart text-primary"></i>Top Event Registrations</div>
-            <canvas id="chartRegs" height="220"></canvas>
-          </div>
+<div style="height: 180px; position: relative;">
+  <canvas id="chartRegs"></canvas>
+</div>          </div>
         </div>
         <div class="col-lg-6">
           <div class="panel-card">
             <div class="panel-card-title"><i class="bi bi-bar-chart-fill" style="color:var(--gold);"></i>Most Used Venues</div>
-            <canvas id="chartVenues" height="220"></canvas>
-          </div>
+<div style="height: 180px; position: relative;">
+  <canvas id="chartVenues"></canvas>
+</div>          </div>
         </div>
       </div>
     `;
 
     // Chart defaults
     const chartDefaults = { responsive: true, plugins: { legend: { labels: { font: { family: 'Inter', size: 12 } } } } };
-
+    Chart.defaults.maintainAspectRatio = false;
     new Chart(document.getElementById('chartMonthly'), {
       type: 'line',
       data: {
@@ -545,10 +550,18 @@ async function renderAdminTeachers(area) {
                   <td>${t.phone}</td>
                   <td>${getStatusBadge(t.isActive ? 'Approved' : 'Rejected')}</td>
                   <td>
-                    <button class="btn btn-outline-secondary btn-sm" onclick="toggleTeacherStatus('${t._id}', ${!t.isActive})">
-                      ${t.isActive ? '<i class="bi bi-pause-circle me-1"></i>Deactivate' : '<i class="bi bi-play-circle me-1"></i>Activate'}
-                    </button>
-                  </td>
+  <div class="d-flex gap-1">
+    <button class="btn btn-outline-primary btn-sm"
+      onclick="showEditTeacherModal('${t._id}')">
+      <i class="bi bi-pencil-square me-1"></i>Edit
+    </button>
+
+    <button class="btn btn-outline-secondary btn-sm"
+      onclick="toggleTeacherStatus('${t._id}', ${!t.isActive})">
+      ${t.isActive ? '<i class="bi bi-pause-circle me-1"></i>Deactivate' : '<i class="bi bi-play-circle me-1"></i>Activate'}
+    </button>
+  </div>
+</td>
                 </tr>
               `).join('') : `<tr><td colspan="7">${emptyState('bi-person-badge', 'No teachers added yet.')}</td></tr>`}
             </tbody>
@@ -559,67 +572,107 @@ async function renderAdminTeachers(area) {
   } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
 }
 
-function showAddTeacherModal() {
-  openModal('Add New Teacher – Generate Login Credentials', `
-    <form id="addTeacherForm">
-      <div class="row g-3">
-        <div class="col-md-6">
-          <label class="form-label">Full Name</label>
-          <input class="form-control" name="name" placeholder="Dr. / Prof. Full Name" required />
-        </div>
-        <div class="col-md-6">
-          <label class="form-label">Teacher ID <span class="text-muted fw-normal">(auto if blank)</span></label>
-          <input class="form-control" name="teacherId" placeholder="GSSST-1005" />
-        </div>
-        <div class="col-md-6">
-          <label class="form-label">College Email</label>
-          <input type="email" class="form-control" name="email" placeholder="name@gsssietw.edu.in" required />
-        </div>
-        <div class="col-md-6">
-          <label class="form-label">Phone Number</label>
-          <input class="form-control" name="phone" placeholder="9XXXXXXXXX" required />
-        </div>
-        <div class="col-md-6">
-          <label class="form-label">Department</label>
-          <select class="form-select" name="department">
-            <option>Computer Science &amp; Engineering</option>
-            <option>Information Science &amp; Engineering</option>
-            <option>Electronics &amp; Communication Engineering</option>
-            <option>Mechanical Engineering</option>
-            <option>Civil Engineering</option>
-            <option>Mathematics</option>
-            <option>Physics</option>
-          </select>
-        </div>
-        <div class="col-md-6">
-          <label class="form-label">Designation</label>
-          <input class="form-control" name="designation" value="Assistant Professor" required />
-        </div>
-      </div>
-      <div class="alert alert-info mt-3 mb-0 small">
-        <i class="bi bi-info-circle me-1"></i>
-        A generated password will be emailed to the teacher's college email address.
-      </div>
-      <button type="submit" class="btn btn-primary mt-3 w-100 fw-semibold">
-        <i class="bi bi-envelope-check me-1"></i>Create Teacher & Send Credentials
-      </button>
-    </form>
-  `);
-  document.getElementById('addTeacherForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const btn = e.target.querySelector('button[type=submit]');
-    btn.disabled = true;
-    try {
-      const res = await apiFetch('/api/admin/teachers', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
-      modalInstance.hide();
-      showToast(`Teacher created! Temp Password: ${res.generatedPassword}`, 'success');
-      renderAdminTeachers(document.getElementById('mainContentArea'));
-    } catch (err) {
-      showToast(err.message, 'danger');
-      btn.disabled = false;
+
+async function showEditTeacherModal(id) {
+  try {
+    const { teachers } = await apiFetch('/api/admin/teachers');
+    const teacher = teachers.find(t => t._id === id);
+
+    if (!teacher) {
+      showToast('Teacher not found', 'danger');
+      return;
     }
-  };
+
+    const departments = [
+      'Computer Science & Engineering',
+      'Information Science & Engineering',
+      'Electronics & Communication Engineering',
+      'Mechanical Engineering',
+      'Civil Engineering',
+      'Mathematics',
+      'Physics'
+    ];
+
+    openModal('Edit Teacher Details', `
+      <form id="editTeacherForm">
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label">Full Name</label>
+            <input class="form-control" name="name"
+              value="${teacher.name || ''}" required />
+          </div>
+
+          <div class="col-md-6">
+            <label class="form-label">Teacher ID</label>
+            <input class="form-control" value="${teacher.teacherId || ''}" disabled />
+          </div>
+
+          <div class="col-md-6">
+            <label class="form-label">College Email</label>
+            <input type="email" class="form-control" name="email"
+              value="${teacher.email || ''}" required />
+          </div>
+
+          <div class="col-md-6">
+            <label class="form-label">Phone Number</label>
+            <input class="form-control" name="phone"
+              value="${teacher.phone || ''}" required />
+          </div>
+
+          <div class="col-md-6">
+            <label class="form-label">Department</label>
+            <select class="form-select" name="department">
+              ${departments.map(d => `
+                <option value="${d}" ${teacher.department === d ? 'selected' : ''}>
+                  ${d}
+                </option>
+              `).join('')}
+            </select>
+          </div>
+
+          <div class="col-md-6">
+            <label class="form-label">Designation</label>
+            <input class="form-control" name="designation"
+              value="${teacher.designation || ''}" required />
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary mt-3 w-100">
+          <i class="bi bi-save me-1"></i>Save Changes
+        </button>
+      </form>
+    `);
+
+    document.getElementById('editTeacherForm').onsubmit = async (e) => {
+      e.preventDefault();
+
+      const btn = e.target.querySelector('button[type=submit]');
+      btn.disabled = true;
+
+      try {
+        const updatedDetails = Object.fromEntries(new FormData(e.target));
+        updatedDetails.isActive = teacher.isActive;
+
+        await apiFetch(`/api/admin/teachers/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify(updatedDetails)
+        });
+
+        modalInstance.hide();
+        showToast('Teacher details updated successfully!', 'success');
+        renderAdminTeachers(document.getElementById('mainContentArea'));
+
+      } catch (err) {
+        showToast(err.message, 'danger');
+        btn.disabled = false;
+      }
+    };
+
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
 }
+
 
 async function toggleTeacherStatus(id, isActive) {
   try {
@@ -743,28 +796,168 @@ function buildVenueBlocks(venues, mode, idPrefix) {
 async function renderAdminVenues(area) {
   try {
     const { venues } = await apiFetch('/api/admin/venues');
+
+    // Determine special venue types for highlighting
+    const isSpecial = (v) => {
+      const n = (v.name + ' ' + v.description).toLowerCase();
+      if (n.includes('auditorium'))   return { type: 'auditorium',   color: '#E53935', bg: '#FFEBEE', icon: 'bi-camera-video-fill' };
+      if (n.includes('seminar hall')) return { type: 'seminar hall', color: '#1565C0', bg: '#E3F2FD', icon: 'bi-people-fill' };
+      return null;
+    };
+
+    // Group by block → floor
+    const blocks = {};
+    const BLOCK_LABELS = { A:'Block A – GSSS', B:'Block B – GSSS', D:'Block D – Prof. B.S. Pandit Memorial Block', '':'Other / Standalone' };
+    const FLOOR_ORDER  = ['Ground Floor','1st Floor','2nd Floor','3rd Floor'];
+
+    venues.forEach(v => {
+      const b = v.block || '';
+      const f = v.floor || 'Other';
+      if (!blocks[b]) blocks[b] = {};
+      if (!blocks[b][f]) blocks[b][f] = [];
+      blocks[b][f].push(v);
+    });
+
+    // Collect all auditoriums & seminar halls for the top highlights
+    const highlights = venues.filter(v => isSpecial(v));
+
+    const blockKeys = Object.keys(blocks).sort();
+
+    const blockHTML = blockKeys.map((b, bi) => {
+      const floors = blocks[b];
+      const floorKeys = FLOOR_ORDER.filter(f => floors[f]).concat(
+        Object.keys(floors).filter(f => !FLOOR_ORDER.includes(f))
+      );
+      const totalInBlock = Object.values(floors).reduce((s, arr) => s + arr.length, 0);
+
+      const floorsHTML = floorKeys.map(f => {
+        const rooms = floors[f];
+        return `
+          <div class="mb-3">
+            <div class="d-flex align-items-center gap-2 mb-2">
+              <span class="badge bg-secondary" style="font-size:0.7rem;">${f}</span>
+              <span class="text-muted" style="font-size:0.73rem;">${rooms.length} room${rooms.length>1?'s':''}</span>
+            </div>
+            <div class="row g-2">
+              ${rooms.map(v => {
+                const sp = isSpecial(v);
+                const cardBg    = sp ? sp.bg       : '#FAFAFA';
+                const codColor  = sp ? sp.color    : 'var(--primary-dark)';
+                const border    = sp ? `2px solid ${sp.color}` : '1px solid #E8D5F5';
+                const badge     = sp ? `<span class="badge ms-1" style="background:${sp.color};font-size:0.6rem;"><i class="bi ${sp.icon} me-1"></i>${sp.type}</span>` : '';
+                return `
+                  <div class="col-md-6 col-xl-4">
+                    <div class="rounded-2 p-2" style="border:${border};background:${cardBg};">
+                      <div class="d-flex justify-content-between align-items-start">
+                        <div>
+                          <span class="fw-bold" style="font-size:0.88rem;color:${codColor};">${v.code}</span>
+                          ${badge}
+                          <span class="badge ms-1 ${v.isAvailable?'bg-success':'bg-danger'} bg-opacity-10"
+                                style="font-size:0.6rem;color:${v.isAvailable?'#2E7D32':'#B71C1C'};">
+                            ${v.isAvailable ? '● On' : '● Off'}
+                          </span>
+                        </div>
+                        <button class="btn btn-sm btn-link text-danger p-0" onclick="deleteVenue('${v._id}')" title="Delete">
+                          <i class="bi bi-trash" style="font-size:0.78rem;"></i>
+                        </button>
+                      </div>
+                      <div style="font-size:0.78rem;color:#546E7A;margin-top:3px;line-height:1.3;">
+                        ${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}
+                      </div>
+                      ${v.facilities.length ? `<div class="mt-1" style="font-size:0.68rem;color:#9E9E9E;">${v.facilities.slice(0,3).join(' · ')}</div>` : ''}
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }).join('');
+
+      return `
+        <div class="mb-3 border rounded-3 overflow-hidden" style="border-color:#E8D5F5!important;">
+          <div class="d-flex align-items-center justify-content-between px-3 py-2"
+               style="background:#EDE7F6;cursor:pointer;" onclick="toggleBlock('blk-${bi}')">
+            <div class="fw-bold" style="color:var(--primary-dark);font-size:0.92rem;">
+              <i class="bi bi-building me-2"></i>${BLOCK_LABELS[b] || ('Block ' + b)}
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <span class="badge" style="background:var(--primary);font-size:0.7rem;">${totalInBlock} rooms</span>
+              <i class="bi bi-chevron-down" id="blk-${bi}-icon" style="font-size:0.78rem;transition:transform 0.2s;"></i>
+            </div>
+          </div>
+          <div id="blk-${bi}" class="p-3" style="display:block;">${floorsHTML}</div>
+        </div>`;
+    }).join('');
+
     area.innerHTML = `
       <div class="panel-card">
-        <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-          <div class="panel-card-title mb-0"><i class="bi bi-building"></i>Campus Venues <span class="text-muted fw-normal" style="font-size:0.82rem;">(${venues.length})</span></div>
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+          <div class="panel-card-title mb-0"><i class="bi bi-building"></i>Campus Venues (${venues.length})</div>
           <div class="d-flex gap-2 flex-wrap">
-            <button class="btn btn-sm btn-outline-danger" onclick="deleteOldVenues()">
-              <i class="bi bi-trash me-1"></i>Remove Old
+            <button class="btn btn-outline-danger btn-sm" onclick="deleteOldVenues()">
+              <i class="bi bi-trash me-1"></i>Remove Old Venues
             </button>
-            <button class="btn btn-sm btn-outline-secondary" onclick="seedVenues()">
-              <i class="bi bi-database-add me-1"></i>Load Rooms
+            <button class="btn btn-outline-secondary btn-sm" onclick="seedVenues()">
+              <i class="bi bi-database-add me-1"></i>Load All Rooms
             </button>
-            <button class="btn btn-sm btn-primary" onclick="showAddVenueModal()">
-              <i class="bi bi-plus me-1"></i>Add
+            <button class="btn btn-primary btn-sm" onclick="showAddVenueModal()">
+              <i class="bi bi-plus-lg me-1"></i>Add Room
             </button>
           </div>
         </div>
-        ${venues.length
-          ? buildVenueBlocks(venues, 'admin', 'adm')
-          : emptyState('bi-building', 'No venues yet. Click Load Rooms to seed all GSSSIETW rooms.')}
+
+        ${highlights.length ? `
+        <div class="mb-3 p-3 rounded-3" style="background:#FFF8E1;border:1.5px solid #FFD54F;">
+          <div class="fw-bold mb-2" style="font-size:0.85rem;color:#E65100;">
+            <i class="bi bi-star-fill me-2" style="color:#FFA000;"></i>Key Venues — Auditoriums &amp; Seminar Halls
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            ${highlights.map(v => {
+              const sp = isSpecial(v);
+              return `<span class="badge px-3 py-2" style="background:${sp.bg};color:${sp.color};border:1.5px solid ${sp.color};font-size:0.8rem;font-weight:600;">
+                <i class="bi ${sp.icon} me-1"></i>${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}
+                <span class="ms-1" style="font-weight:400;font-size:0.72rem;">${v.block ? '(Block '+v.block+', '+v.floor+')' : ''}</span>
+              </span>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+
+        ${venues.length ? blockHTML : `
+          <div class="text-center py-4">
+            ${emptyState('bi-building', 'No venues yet.')}
+            <button class="btn btn-primary mt-2" onclick="seedVenues()">
+              <i class="bi bi-database-add me-1"></i>Load All GSSSIETW Rooms
+            </button>
+          </div>`}
       </div>`;
   } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
 }
+function toggleBlock(id) {
+  const el   = document.getElementById(id);
+  const icon = document.getElementById(id + '-icon');
+  if (!el) return;
+  const open = el.style.display !== 'none';
+  el.style.display = open ? 'none' : 'block';
+  if (icon) icon.style.transform = open ? 'rotate(-90deg)' : 'rotate(0deg)';
+}
+
+async function seedVenues() {
+  if (!confirm('This will load all Block A, B and D rooms into the venue list. Already-existing rooms will be skipped. Continue?')) return;
+  try {
+    const r = await apiFetch('/api/admin/venues/seed', { method: 'POST' });
+    showToast(r.message, 'success');
+    renderAdminVenues(document.getElementById('mainContentArea'));
+  } catch (err) { showToast(err.message, 'danger'); }
+}
+
+async function deleteOldVenues() {
+  if (!confirm('This will permanently delete all venues that do NOT belong to Block A, B, or D (old manually-added venues). Continue?')) return;
+  try {
+    const r = await apiFetch('/api/admin/venues/delete-old', { method: 'DELETE' });
+    showToast(r.message, 'success');
+    renderAdminVenues(document.getElementById('mainContentArea'));
+  } catch (err) { showToast(err.message, 'danger'); }
+}
+
 function toggleBlock(id) {
   const el   = document.getElementById(id);
   const icon = document.getElementById(id + '-icon');
@@ -1455,18 +1648,131 @@ async function renderTeacherOverview(area) {
   } catch (err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
 }
 
-// ---- TEACHER: VIEW ALL VENUES ----
+// ---- TEACHER: VIEW ALL VENUES (Block / Floor accordion) ----
 async function renderTeacherViewVenues(area) {
   area.innerHTML = loadingHTML();
   try {
     const { venues } = await apiFetch('/api/teacher/venues');
+
+    const isSpecial = (v) => {
+      const n = (v.name + ' ' + (v.description || '')).toLowerCase();
+      if (n.includes('auditorium'))   return { type:'Auditorium',   color:'#E53935', bg:'#FFEBEE', icon:'bi-camera-video-fill' };
+      if (n.includes('seminar hall')) return { type:'Seminar Hall', color:'#1565C0', bg:'#E3F2FD', icon:'bi-people-fill' };
+      return null;
+    };
+
+    const BLOCK_LABELS = { A:'Block A', B:'Block B', D:'Block D (B.S. Pandit Memorial)', '':'Other' };
+    const FLOOR_ORDER  = ['Ground Floor','1st Floor','2nd Floor','3rd Floor'];
+
+    const blocks = {};
+    venues.forEach(v => {
+      const b = v.block || '';
+      const f = v.floor || 'Other';
+      if (!blocks[b]) blocks[b] = {};
+      if (!blocks[b][f]) blocks[b][f] = [];
+      blocks[b][f].push(v);
+    });
+
+    const highlights = venues.filter(v => isSpecial(v));
+
+    const blockKeys = Object.keys(blocks).sort();
+    const blockHTML = blockKeys.map((b, bi) => {
+      const floors = blocks[b];
+      const floorKeys = FLOOR_ORDER.filter(f => floors[f]).concat(
+        Object.keys(floors).filter(f => !FLOOR_ORDER.includes(f))
+      );
+      const total = Object.values(floors).reduce((s, a) => s + a.length, 0);
+
+      const floorsHTML = floorKeys.map(f => {
+        const rooms = floors[f];
+        return `
+          <div class="mb-3">
+            <div class="d-flex align-items-center gap-2 mb-2">
+              <span class="badge bg-secondary" style="font-size:0.7rem;">${f}</span>
+              <span class="text-muted" style="font-size:0.72rem;">${rooms.length} room${rooms.length>1?'s':''}</span>
+            </div>
+            <div class="row g-2">
+              ${rooms.map(v => {
+                const sp = isSpecial(v);
+                const cardBg   = sp ? sp.bg    : '#FAFAFA';
+                const border   = sp ? `2px solid ${sp.color}` : '1px solid #E8D5F5';
+                const badge    = sp ? `<span class="badge ms-1" style="background:${sp.color};font-size:0.6rem;"><i class="bi ${sp.icon} me-1"></i>${sp.type}</span>` : '';
+                const avail    = v.isAvailable;
+                return `
+                  <div class="col-md-6 col-xl-4">
+                    <div class="rounded-2 p-2 h-100 d-flex flex-column" style="border:${border};background:${cardBg};">
+                      <div class="d-flex justify-content-between align-items-start mb-1">
+                        <div>
+                          <span class="fw-bold" style="font-size:0.88rem;color:${sp ? sp.color : 'var(--primary-dark)'};">${v.code}</span>
+                          ${badge}
+                        </div>
+                        <span class="badge ${avail?'bg-success':'bg-danger'} bg-opacity-15"
+                              style="font-size:0.6rem;color:${avail?'#2E7D32':'#B71C1C'};">
+                          ${avail ? '● Available' : '● Unavailable'}
+                        </span>
+                      </div>
+                      <div style="font-size:0.78rem;color:#37474F;line-height:1.3;flex:1;">
+                        ${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}
+                      </div>
+                      ${v.facilities && v.facilities.length ? `<div style="font-size:0.68rem;color:#9E9E9E;margin-top:3px;">${v.facilities.slice(0,3).join(' · ')}</div>` : ''}
+                      <button class="btn btn-sm btn-primary mt-2 w-100 fw-semibold"
+                              style="font-size:0.78rem;"
+                              onclick="openVenueBookingFromView('${v._id}','${v.name.replace(/'/g,'').replace(/"/g,'')}')">
+                        <i class="bi bi-calendar-plus me-1"></i>Book this Room
+                      </button>
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }).join('');
+
+      return `
+        <div class="mb-3 border rounded-3 overflow-hidden" style="border-color:#E8D5F5!important;">
+          <div class="d-flex align-items-center justify-content-between px-3 py-2"
+               style="background:#EDE7F6;cursor:pointer;" onclick="toggleBlock('tv-blk-${bi}')">
+            <div class="fw-bold" style="color:var(--primary-dark);font-size:0.92rem;">
+              <i class="bi bi-building me-2"></i>${BLOCK_LABELS[b] || ('Block ' + b)}
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <span class="badge" style="background:var(--primary);font-size:0.7rem;">${total} rooms</span>
+              <i class="bi bi-chevron-down" id="tv-blk-${bi}-icon" style="font-size:0.78rem;transition:transform 0.2s;"></i>
+            </div>
+          </div>
+          <div id="tv-blk-${bi}" class="p-3" style="display:block;">${floorsHTML}</div>
+        </div>`;
+    }).join('');
+
     area.innerHTML = `
       <div class="panel-card">
-        <div class="panel-card-title mb-4"><i class="bi bi-building-check"></i>All Campus Venues</div>
-        ${venues.length
-          ? buildVenueBlocks(venues, 'teacher', 'tv')
-          : emptyState('bi-building', 'No venues available.')}
+        <div class="panel-card-title"><i class="bi bi-building-check"></i>All Campus Venues</div>
+
+        ${highlights.length ? `
+        <div class="mb-3 p-3 rounded-3" style="background:#FFF8E1;border:1.5px solid #FFD54F;">
+          <div class="fw-bold mb-2" style="font-size:0.85rem;color:#E65100;">
+            <i class="bi bi-star-fill me-2" style="color:#FFA000;"></i>Key Venues — Auditoriums &amp; Seminar Halls
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            ${highlights.map(v => {
+              const sp = isSpecial(v);
+              return `
+                <div class="d-flex align-items-center gap-2 px-3 py-2 rounded-2"
+                     style="background:${sp.bg};border:1.5px solid ${sp.color};cursor:pointer;"
+                     onclick="openVenueBookingFromView('${v._id}','${v.name.replace(/'/g,'').replace(/"/g,'')}')">
+                  <i class="bi ${sp.icon}" style="color:${sp.color};font-size:1rem;"></i>
+                  <div>
+                    <div class="fw-bold" style="color:${sp.color};font-size:0.82rem;">${v.name.replace(/^[A-Z]-\d+[\w]*\s*[–-]\s*/,'') || v.name}</div>
+                    <div style="font-size:0.68rem;color:#546E7A;">${v.block ? 'Block '+v.block+', '+v.floor : v.location}</div>
+                  </div>
+                  <i class="bi bi-calendar-plus ms-1" style="color:${sp.color};font-size:0.85rem;"></i>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+
+        ${blockHTML}
       </div>`;
+
   } catch(err) { area.innerHTML = `<div class="alert alert-danger">${err.message}</div>`; }
 }
 
@@ -3869,7 +4175,7 @@ async function renderStudentOverview(area) {
         </div>
       ` : ''}
 
-      <div class="row g-3 mb-3">
+      <div class="row g-3 mb-3 student-stat-grid">
         ${cards.map(c => `
           <div class="col-md-4">
             <div class="stat-card">
@@ -3902,8 +4208,9 @@ async function renderStudentOverview(area) {
           </div>
         </div>
 
-        <canvas id="deptParticipationChart" height="140"></canvas>
-
+<div style="height: 280px; position: relative;">
+  <canvas id="deptParticipationChart"></canvas>
+</div>
         <div class="mt-2 text-center" style="font-size:0.75rem;color:#9E9E9E;">
           Total campus event registrations: <strong>${totalRegs}</strong> &nbsp;|&nbsp;
           Your dept share: <strong>${myDeptPct}%</strong>
@@ -3935,7 +4242,8 @@ async function renderStudentOverview(area) {
           }]
         },
         options: {
-          responsive: true,
+  responsive: true,
+  maintainAspectRatio: false,
           plugins: {
             legend: { display: false },
             tooltip: {

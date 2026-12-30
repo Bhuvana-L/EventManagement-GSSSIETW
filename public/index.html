@@ -22,8 +22,7 @@
 
       <!-- College Brand Block -->
       <div class="auth-college-brand">
-        <img src="/images/logo.png" alt="GSSSIETW Logo" class="auth-logo-img" />
-        <div class="auth-college-name">Geetha Shishu Shikshana Sangha (R)</div>
+     <img src="/gsss_logo.png" alt="GSSSIETW Logo" class="auth-logo-img" />        <div class="auth-college-name">Geetha Shishu Shikshana Sangha (R)</div>
         <div style="font-size:0.85rem;font-weight:700;color:#4A148C;margin-top:2px;">
           Institute of Engineering and Technology for Women
         </div>
@@ -52,13 +51,15 @@
       <!-- LOGIN FORM -->
       <form id="loginForm">
         <div class="mb-3">
-          <label class="form-label">Portal Role</label>
-          <select class="form-select" id="loginRole" required onchange="handleRoleChange(this.value)">
-            <option value="student">🎓 Student Portal</option>
-            <option value="teacher">👩‍🏫 Teacher / Faculty Portal</option>
-            <option value="admin">🛡️ Administrator Panel</option>
-          </select>
-        </div>
+  <label class="form-label">Portal Role</label>
+  <select class="form-select" id="loginRole" required onchange="handleRoleChange(this.value)">
+    <option value="" selected disabled>-- Select Role --</option>
+    <option value="student">Student Portal</option>
+    <option value="teacher">Teacher / Faculty Portal</option>
+    <option value="admin">Administrator Panel</option>
+  </select>
+</div>
+<div id="loginCredentials" class="d-none"></div>
         <div class="mb-3">
           <label class="form-label">College Email Address</label>
           <input type="email" class="form-control" id="loginEmail" placeholder="yourname@gsssietw.edu.in" required />
@@ -74,6 +75,7 @@
         </div>
         <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
           Sign In to Portal
+          </div>
         </button>
       </form>
 
@@ -164,8 +166,7 @@
     <aside class="sidebar" id="sidebar">
       <!-- Brand Header -->
       <div class="sidebar-brand">
-        <img src="/images/logo.png" alt="GSSSIETW" class="sidebar-logo-img" />
-        <div class="sidebar-brand-text">
+<img src="/gsss_logo.png" alt="GSSSIETW" class="sidebar-logo-img" />        <div class="sidebar-brand-text">
           <div class="sidebar-brand-title">GSSSIETW</div>
           <div class="sidebar-brand-sub">Event Management Portal</div>
         </div>
