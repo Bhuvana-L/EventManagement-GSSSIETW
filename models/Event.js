@@ -11,23 +11,32 @@ const formFieldSchema = new mongoose.Schema({
   order:    { type: Number, default: 0 }
 }, { _id: false });
 
+const coordinatorSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true },
+  phone: { type: String, required: true, trim: true }
+}, { _id: false });
+
 const eventSchema = new mongoose.Schema({
   title:               { type: String, required: true, trim: true },
-  description:         { type: String, required: true },
-  category: {
+  description:         { type: String, required: true, maxlength: 160 },
+    category: {
     type: String,
-enum: ['Technical','Cultural','Workshop','Seminar','Sports','Hackathon','Guest Lecture','Bootcamp','Other'],    default: 'Technical'
+    enum: ['Technical', 'Cultural', 'Workshop', 'Seminar', 'Sports', 'Hackathon', 'Guest Lecture', 'Bootcamp', 'Other'],
+    default: 'Technical'
   },
+
   requiresShortlisting: {
-  type: Boolean,
-  default: function () {
-    return !['Guest Lecture', 'Bootcamp', 'Workshop', 'Seminar'].includes(this.category);
-  }
-},
-shortlistingFinalized: {
-  type: Boolean,
-  default: false
-},
+    type: Boolean,
+    default: function () {
+      return !['Guest Lecture', 'Bootcamp', 'Workshop', 'Seminar'].includes(this.category);
+    }
+  },
+  shortlistingFinalized: {
+    type: Boolean,
+    default: false
+  },
+  subtitle: { type: String, trim: true, default: '' },
+  posterHighlight: { type: String, trim: true, default: '' },
   department:          { type: String, default: 'All Departments' },
   eventDate:           { type: String, required: true },
   startTime:           { type: String, required: true },
@@ -39,6 +48,8 @@ shortlistingFinalized: {
   facultyCoordinator:  { type: String, required: true },
   coordinatorName:     { type: String, default: '' },
   coordinatorPhone:    { type: String, default: '' },
+  facultyCoordinators: [coordinatorSchema],
+  studentCoordinators: [coordinatorSchema],
   registrationStartDate: { type: String, required: true },
   registrationDeadline:  { type: String, required: true },
   maxParticipants: {
@@ -62,6 +73,7 @@ minParticipants: {
   contactInfo:         { type: String, required: true },
   whatsappLink:        { type: String, default: '' },   // optional WhatsApp group link
   bannerUrl:           { type: String, default: '' },
+  posterUrl:           { type: String, default: '' },   // auto-generated poster PNG
   status: {
     type: String,
     enum: ['Draft','Published','Registration Open','Registration Closed','Ongoing','Completed','Cancelled'],

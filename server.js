@@ -14,6 +14,7 @@ app.use(express.urlencoded({ extended: true }));
 // Static Frontend & Uploaded Assets
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use('/uploads/posters', express.static(path.join(__dirname, 'uploads', 'posters')));
 
 // API Routes
 app.use('/api/auth', require('./routes/authRoutes'));

@@ -16,7 +16,7 @@ const protect = async (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'super_secret_college_jwt_key_2026_change_me');
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'gsssietw_super_secret_jwt_key_2026');
     let user = null;
 
     if (decoded.role === 'admin') {
