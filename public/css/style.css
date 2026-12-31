@@ -1277,3 +1277,38 @@ body {
   font-size: 0.9rem;
   border-radius: 9px;
 }
+
+/* Compact student browse event cards */
+#studentEventsGrid .event-card {
+  height: 100%;
+}
+
+#studentEventsGrid .event-card-top {
+  padding: 12px 14px;
+}
+
+#studentEventsGrid .event-card-top h6 {
+  font-size: 0.9rem !important;
+}
+
+#studentEventsGrid .event-card-body {
+  padding: 12px 14px;
+}
+
+#studentEventsGrid .event-card-body p {
+  font-size: 0.76rem !important;
+  margin-bottom: 8px !important;
+}
+
+#studentEventsGrid .event-card-body > div {
+  font-size: 0.74rem !important;
+  line-height: 1.7 !important;
+}
+
+#studentEventsGrid .event-card-body i {
+  margin-right: 5px !important;
+}
+
+#studentEventsGrid .event-card-footer {
+  padding: 10px 14px;
+}

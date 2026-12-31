@@ -19,13 +19,24 @@ const coordinatorSchema = new mongoose.Schema({
 const eventSchema = new mongoose.Schema({
   title:               { type: String, required: true, trim: true },
   description:         { type: String, required: true, maxlength: 160 },
-  category: {
+    category: {
     type: String,
-    enum: ['Technical','Cultural','Workshop','Seminar','Sports','Hackathon','Guest Lecture','Other'],
+    enum: ['Technical', 'Cultural', 'Workshop', 'Seminar', 'Sports', 'Hackathon', 'Guest Lecture', 'Bootcamp', 'Other'],
     default: 'Technical'
   },
-  subtitle:            { type: String, trim: true, default: '' },
-  posterHighlight:     { type: String, trim: true, default: '' },
+
+  requiresShortlisting: {
+    type: Boolean,
+    default: function () {
+      return !['Guest Lecture', 'Bootcamp', 'Workshop', 'Seminar'].includes(this.category);
+    }
+  },
+  shortlistingFinalized: {
+    type: Boolean,
+    default: false
+  },
+  subtitle: { type: String, trim: true, default: '' },
+  posterHighlight: { type: String, trim: true, default: '' },
   department:          { type: String, default: 'All Departments' },
   eventDate:           { type: String, required: true },
   startTime:           { type: String, required: true },
@@ -41,8 +52,17 @@ const eventSchema = new mongoose.Schema({
   studentCoordinators: [coordinatorSchema],
   registrationStartDate: { type: String, required: true },
   registrationDeadline:  { type: String, required: true },
-  maxParticipants:     { type: Number, required: true, min: 1 },
-  minParticipants:     { type: Number, default: 1, min: 1 },
+  maxParticipants: {
+  type: Number,
+  required: function () {
+return !['Guest Lecture', 'Bootcamp', 'Workshop', 'Seminar'].includes(this.category);  },
+  min: 1
+},
+minParticipants: {
+  type: Number,
+  default: 1,
+  min: 1
+},
   teamEvent:           { type: Boolean, default: false },
   teamMinSize:         { type: Number, default: 1, min: 1 },
   teamMaxSize:         { type: Number, default: 1, min: 1 },

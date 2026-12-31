@@ -16,14 +16,17 @@ const { checkVenueConflict } = require('../utils/venueHelper');
 const { sendEmail } = require('../utils/emailService');
 const { createNotification } = require('../utils/notify');
 const { generateFeedbackReportPDF } = require('../utils/docGenerators');
+const { isEventStartReached } = require('../utils/eventTime');
 const { generateEventPoster, deleteGeneratedPoster, TEMPLATE_LIST } = require('../utils/posterGenerator');
 
 async function removePreviousEventPoster(eventId, previousPosterUrl, nextPosterUrl) {
   if (!previousPosterUrl || previousPosterUrl === nextPosterUrl) return;
+
   const stillReferenced = await Event.exists({
     _id: { $ne: eventId },
     posterUrl: previousPosterUrl
   });
+
   if (!stillReferenced) await deleteGeneratedPoster(previousPosterUrl);
 }
 
@@ -159,21 +162,33 @@ router.post('/events', upload.single('banner'), async (req, res) => {
       maxParticipants, minParticipants,
       teamEvent, teamMinSize, teamMaxSize,
       eligibilityCriteria, rules,
-      reportingTime, codeOfConduct, contactInfo, whatsappLink, status
+      reportingTime, codeOfConduct, contactInfo, whatsappLink, status,
+      requiresShortlisting
     } = req.body;
+
+    const isNonCompetitive = ['Guest Lecture', 'Bootcamp', 'Workshop', 'Seminar'].includes(category);
 
     let facultyCoordinators;
     let studentCoordinators;
+
     try {
       facultyCoordinators = parseCoordinatorList(req.body.facultyCoordinatorsJson);
       studentCoordinators = parseCoordinatorList(req.body.studentCoordinatorsJson);
     } catch (err) {
       return res.status(400).json({ success: false, message: err.message });
     }
-    if (!facultyCoordinators.length || !studentCoordinators.length) {
+
+    if (!facultyCoordinators.length) {
       return res.status(400).json({
         success: false,
-        message: 'Add at least one faculty coordinator and one student coordinator.'
+        message: 'Add at least one faculty coordinator.'
+      });
+    }
+
+    if (!isNonCompetitive && !studentCoordinators.length) {
+      return res.status(400).json({
+        success: false,
+        message: 'Add at least one student coordinator.'
       });
     }
 
@@ -183,7 +198,6 @@ router.post('/events', upload.single('banner'), async (req, res) => {
         message: 'Event description must be 160 characters or fewer.'
       });
     }
-
     // Verify venue availability & automatically reserve venue if no booking exists yet
     const check = await checkVenueConflict({ venueId, bookingDate: eventDate, startTime, endTime });
     if (check.conflict) {
@@ -207,24 +221,26 @@ router.post('/events', upload.single('banner'), async (req, res) => {
     const event = await Event.create({
       title, description,
       category: category || 'Technical',
+      requiresShortlisting: requiresShortlisting === 'true' || requiresShortlisting === true,
       subtitle: subtitle || '',
+      department: department || req.user.department,
       department: department || req.user.department,
       eventDate, startTime, endTime,
       venue: venueId,
       venueBooking: booking._id,
       createdBy: req.user._id,
-      organizerName: facultyCoordinators[0].phone,
-      facultyCoordinator: facultyCoordinators[0].name,
-      coordinatorName: studentCoordinators[0].name,
-      coordinatorPhone: studentCoordinators[0].phone,
+      organizerName: organizerName || req.user.name,
+      facultyCoordinator: facultyCoordinators[0]?.name || facultyCoordinator || req.user.name,
+      coordinatorName: studentCoordinators[0]?.name || coordinatorName || '',
+      coordinatorPhone: studentCoordinators[0]?.phone || coordinatorPhone || '',
       facultyCoordinators,
       studentCoordinators,
       registrationStartDate, registrationDeadline,
       maxParticipants: Number(maxParticipants),
-      minParticipants: Number(minParticipants) || 1,
-      teamEvent: teamEvent === 'true' || teamEvent === true,
-      teamMinSize: Number(teamMinSize) || 1,
-      teamMaxSize: Number(teamMaxSize) || 1,
+minParticipants: Number(minParticipants) || 1,
+teamEvent: teamEvent === 'true' || teamEvent === true,
+teamMinSize: Number(teamMinSize) || 1,
+teamMaxSize: Number(teamMaxSize) || 1,
       eligibilityCriteria,
       rules,
       reportingTime: reportingTime || '15 minutes prior to start',
@@ -324,8 +340,17 @@ router.put('/events/:id', async (req, res) => {
       }
     }
 
+    // Prevent manual attendance before the scheduled event start
+if (!isEventStartReached(event)) {
+  return res.status(400).json({
+    success: false,
+    message: `Attendance will be available from ${event.startTime} on ${event.eventDate}.`
+  });
+}
+    
     const updatableFields = [
-      'title', 'description', 'category', 'subtitle', 'department', 'eventDate', 'startTime', 'endTime',
+      'title', 'description', 'category', 'subtitle', 'requiresShortlisting',
+      'department', 'eventDate', 'startTime', 'endTime',
       'organizerName', 'facultyCoordinator', 'coordinatorName', 'coordinatorPhone',
       'registrationStartDate', 'registrationDeadline',
       'maxParticipants', 'minParticipants', 'teamEvent', 'teamMinSize', 'teamMaxSize',
@@ -389,50 +414,70 @@ router.put('/events/:id', async (req, res) => {
     if (req.body.status === 'Completed') {
       const presentRecords = await Attendance.find({ event: event._id, status: 'Present' }).populate('student');
       const portalUrl = process.env.CLIENT_URL || 'http://localhost:5000';
-
+      const certificateNotAllowed = ['Guest Lecture', 'Bootcamp'].includes(event.category);   
       for (const rec of presentRecords) {
         if (rec.student) {
-          await createNotification({
-            recipientId:   rec.student._id,
-            recipientRole: 'student',
-            title:         `Submit Feedback — ${event.title}`,
-            message:       `You attended "${event.title}". Submit your feedback now to unlock your participation certificate!`,
-            type:          'warning'
-          });
-          await sendEmail({
-            to:      rec.student.email,
-            subject: `Action Required: Submit Feedback to Get Your Certificate — ${event.title}`,
-            html: `
-              <div style="font-family:Inter,sans-serif;max-width:560px;margin:auto;border:1px solid #E8D5F5;border-radius:12px;overflow:hidden;">
-                <div style="background:#4A148C;padding:22px 28px;">
-                  <h2 style="color:#FFD54F;margin:0;font-size:1.2rem;">GSSSIETW Event Portal</h2>
-                  <p style="color:#CE93D8;margin:4px 0 0;font-size:0.82rem;">Certificate Unlock — Action Required</p>
-                </div>
-                <div style="padding:26px;">
-                  <p style="color:#212121;">Dear <strong>${rec.student.fullName}</strong> (${rec.student.usn}),</p>
-                  <p style="color:#37474F;">Thank you for attending <strong>${event.title}</strong>!</p>
-                  <p style="color:#37474F;">Your participation certificate is ready to be generated. To unlock it, please submit your event feedback on the portal.</p>
-                  <div style="background:#FFF8E1;border:1px solid #FFE082;border-radius:8px;padding:14px;margin:18px 0;">
-                    <div style="font-weight:700;color:#E65100;margin-bottom:6px;">Steps to get your certificate:</div>
-                    <ol style="color:#37474F;margin:0;padding-left:18px;line-height:1.9;">
-                      <li>Log in to the GSSSIETW Event Portal</li>
-                      <li>Go to <strong>Feedback &amp; Certificates</strong></li>
-                      <li>Submit feedback for <strong>${event.title}</strong></li>
-                      <li>Your certificate will be instantly generated</li>
-                    </ol>
-                  </div>
-                  <div style="text-align:center;margin:20px 0;">
-                    <a href="${portalUrl}" style="background:#7B1FA2;color:#fff;padding:12px 32px;border-radius:8px;text-decoration:none;font-weight:700;font-size:1rem;">
-                      Open Portal &amp; Submit Feedback
-                    </a>
-                  </div>
-                  <p style="color:#9E9E9E;font-size:0.8rem;">This link takes you to ${portalUrl} — log in with your student credentials.</p>
-                </div>
-                <div style="background:#F3E5F5;padding:12px 28px;font-size:0.75rem;color:#9E9E9E;">
-                  GSSSIETW — Institute of Engineering and Technology for Women, Mysuru
-                </div>
-              </div>`
-          });
+          const notificationMessage = certificateNotAllowed
+  ? `You attended "${event.title}". Please submit your feedback about the event on the portal.`
+  : `You attended "${event.title}". Submit your feedback now to unlock your participation certificate!`;
+
+const emailSubject = certificateNotAllowed
+  ? `Submit Your Feedback — ${event.title}`
+  : `Action Required: Submit Feedback to Get Your Certificate — ${event.title}`;
+
+const emailContent = certificateNotAllowed
+  ? `
+      <p style="color:#37474F;">Thank you for attending <strong>${event.title}</strong>!</p>
+      <p style="color:#37474F;">We would appreciate your feedback. Please log in to the GSSSIETW Event Portal and share your experience.</p>
+    `
+  : `
+      <p style="color:#37474F;">Thank you for attending <strong>${event.title}</strong>!</p>
+      <p style="color:#37474F;">Your participation certificate is ready to be generated. To unlock it, please submit your event feedback on the portal.</p>
+      <div style="background:#FFF8E1;border:1px solid #FFE082;border-radius:8px;padding:14px;margin:18px 0;">
+        <div style="font-weight:700;color:#E65100;margin-bottom:6px;">Steps to get your certificate:</div>
+        <ol style="color:#37474F;margin:0;padding-left:18px;line-height:1.9;">
+          <li>Log in to the GSSSIETW Event Portal</li>
+          <li>Go to <strong>Feedback &amp; Certificates</strong></li>
+          <li>Submit feedback for <strong>${event.title}</strong></li>
+          <li>Your certificate will be instantly generated</li>
+        </ol>
+      </div>
+    `;
+
+await createNotification({
+  recipientId: rec.student._id,
+  recipientRole: 'student',
+  title: `Submit Feedback — ${event.title}`,
+  message: notificationMessage,
+  type: 'warning'
+});
+
+await sendEmail({
+  to: rec.student.email,
+  subject: emailSubject,
+  html: `
+    <div style="font-family:Inter,sans-serif;max-width:560px;margin:auto;border:1px solid #E8D5F5;border-radius:12px;overflow:hidden;">
+      <div style="background:#4A148C;padding:22px 28px;">
+        <h2 style="color:#FFD54F;margin:0;font-size:1.2rem;">GSSSIETW Event Portal</h2>
+        <p style="color:#CE93D8;margin:4px 0 0;font-size:0.82rem;">
+          ${certificateNotAllowed ? 'Feedback Reminder' : 'Certificate Unlock — Action Required'}
+        </p>
+      </div>
+      <div style="padding:26px;">
+        <p style="color:#212121;">Dear <strong>${rec.student.fullName}</strong> (${rec.student.usn}),</p>
+        ${emailContent}
+        <div style="text-align:center;margin:20px 0;">
+          <a href="${portalUrl}" style="background:#7B1FA2;color:#fff;padding:12px 32px;border-radius:8px;text-decoration:none;font-weight:700;font-size:1rem;">
+            Open Portal &amp; Submit Feedback
+          </a>
+        </div>
+        <p style="color:#9E9E9E;font-size:0.8rem;">This link takes you to ${portalUrl} — log in with your student credentials.</p>
+      </div>
+      <div style="background:#F3E5F5;padding:12px 28px;font-size:0.75rem;color:#9E9E9E;">
+        GSSSIETW — Institute of Engineering and Technology for Women, Mysuru
+      </div>
+    </div>`
+});
         }
       }
     }
@@ -461,69 +506,45 @@ router.put('/events/:id', async (req, res) => {
 });
 
 // ================= PARTICIPANT & SHORTLISTING MANAGEMENT =================
+
 router.get('/events/:id/registrations', async (req, res) => {
   try {
-    const event = await Event.findOne({ _id: req.params.id, createdBy: req.user._id });
-    if (!event) return res.status(404).json({ success: false, message: 'Event not found' });
+    const event = await Event.findOne({
+      _id: req.params.id,
+      createdBy: req.user._id
+    });
 
-    const registrations = await Registration.find({ event: event._id })
+    if (!event) {
+      return res.status(404).json({
+        success: false,
+        message: 'Event not found'
+      });
+    }
+
+    const registrations = await Registration.find({
+      event: event._id
+    })
       .populate('student', 'fullName usn department semester email phone')
       .sort({ createdAt: 1 });
 
-    res.json({ success: true, registrations });
-  } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-router.put('/registrations/:regId/status', async (req, res) => {
-  try {
-    const { status, remarks } = req.body;
-    const reg = await Registration.findById(req.params.regId)
-      .populate('student')
-      .populate({ path: 'event', populate: { path: 'venue' } });
-
-    if (!reg || String(reg.event.createdBy) !== String(req.user._id)) {
-      return res.status(403).json({ success: false, message: 'Unauthorized access to registration' });
-    }
-
-    reg.status = status;
-    if (remarks !== undefined) reg.remarks = remarks;
-    await reg.save();
-
-    await createNotification({
-      recipientId: reg.student._id,
-      recipientRole: 'student',
-      title: `Registration ${status}: ${reg.event.title}`,
-      message: `Your application status for ${reg.event.title} has been updated to ${status}.`,
-      type: status === 'Rejected' ? 'danger' : 'success'
+    res.json({
+      success: true,
+      event: {
+        _id: event._id,
+        requiresShortlisting: event.requiresShortlisting,
+        shortlistingFinalized: event.shortlistingFinalized
+      },
+      registrations
     });
 
-    if (status === 'Shortlisted' || status === 'Accepted') {
-      await sendEmail({
-        to: reg.student.email,
-        subject: `Selection Confirmation: ${reg.event.title}`,
-        html: `<p>Dear <b>${reg.student.fullName}</b> (${reg.student.usn}),</p>
-               <p>Congratulations! Your registration for <b>${reg.event.title}</b> has been <b>${status}</b>.</p>
-               <ul>
-                 <li><b>Event Date:</b> ${reg.event.eventDate} (${reg.event.startTime} - ${reg.event.endTime})</li>
-                 <li><b>Venue:</b> ${reg.event.venue ? reg.event.venue.name : 'Campus Venue'}</li>
-                 <li><b>Important Instructions:</b> ${reg.event.reportingTime}. Carry your college ID card and scan the event QR code for attendance.</li>
-               </ul>`
-      });
-    } else if (status === 'Rejected') {
-      await sendEmail({
-        to: reg.student.email,
-        subject: `Registration Update: ${reg.event.title}`,
-        html: `<p>Dear ${reg.student.fullName},</p><p>Thank you for your interest in <b>${reg.event.title}</b>. Unfortunately, your registration was not shortlisted due to capacity/eligibility constraints.</p>`
-      });
-    }
-
-    res.json({ success: true, registration: reg });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(500).json({
+      success: false,
+      message: err.message
+    });
   }
 });
+
 
 // ================= ATTENDANCE MANAGEMENT =================
 router.get('/events/:id/attendance', async (req, res) => {
@@ -929,33 +950,86 @@ router.post('/events/:id/poster/regenerate', async (req, res) => {
 // Bulk Shortlist / Remove Shortlist
 router.put('/events/:id/registrations/bulk-shortlist', async (req, res) => {
   try {
-    const event = await Event.findOne({ _id: req.params.id, createdBy: req.user._id });
-    if (!event) return res.status(404).json({ success: false, message: 'Event not found' });
+    const event = await Event.findOne({
+      _id: req.params.id,
+      createdBy: req.user._id
+    });
+
+    if (!event) {
+      return res.status(404).json({
+        success: false,
+        message: 'Event not found'
+      });
+    }
+
+    // Prevent changes after shortlisting is finalized.
+    if (event.shortlistingFinalized) {
+      return res.status(400).json({
+        success: false,
+        message: 'Shortlisting is finalized. Reopen it before making changes.'
+      });
+    }
 
     const { regIds, status } = req.body;
-    if (!regIds || !regIds.length) return res.status(400).json({ success: false, message: 'No registrations selected' });
+
+    if (!regIds || !regIds.length) {
+      return res.status(400).json({
+        success: false,
+        message: 'No registrations selected'
+      });
+    }
 
     const validStatuses = ['Shortlisted', 'Pending', 'Rejected'];
-    if (!validStatuses.includes(status)) return res.status(400).json({ success: false, message: 'Invalid status' });
 
-    // Update all selected registrations
-    await Registration.updateMany(
-      { _id: { $in: regIds }, event: event._id },
-      { $set: { status } }
-    );
+    if (!validStatuses.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid status'
+      });
+    }
 
-    // Send email notifications for shortlisted students
+    const regs = await Registration.find({
+      _id: { $in: regIds },
+      event: event._id
+    }).populate('student');
+
+    // Shortlisting: notify only students who are newly shortlisted.
     if (status === 'Shortlisted') {
-      const regs = await Registration.find({ _id: { $in: regIds } }).populate('student');
+      let newlyShortlisted = 0;
+      let alreadyShortlisted = 0;
+
       for (const reg of regs) {
         if (!reg.student) continue;
+
+        if (['Shortlisted', 'Accepted'].includes(reg.status)) {
+          alreadyShortlisted++;
+          continue;
+        }
+
+        const updateResult = await Registration.updateOne(
+          {
+            _id: reg._id,
+            event: event._id,
+            status: { $nin: ['Shortlisted', 'Accepted'] }
+          },
+          { $set: { status: 'Shortlisted' } }
+        );
+
+        if (updateResult.modifiedCount === 0) {
+          alreadyShortlisted++;
+          continue;
+        }
+
+        newlyShortlisted++;
+
         await createNotification({
-          recipientId:   reg.student._id,
+          recipientId: reg.student._id,
           recipientRole: 'student',
-          title:         `Shortlisted: ${event.title}`,
-          message:       `Congratulations! You have been shortlisted for ${event.title} on ${event.eventDate}.`,
-          type:          'success'
+          title: `Shortlisted: ${event.title}`,
+          message: `Congratulations! You have been shortlisted for ${event.title} on ${event.eventDate}.`,
+          type: 'success'
         });
+
         await sendEmail({
           to: reg.student.email,
           subject: `Shortlisted: ${event.title}`,
@@ -968,13 +1042,159 @@ router.put('/events/:id/registrations/bulk-shortlist', async (req, res) => {
                  </ul>`
         });
       }
+
+      let message;
+
+      if (newlyShortlisted === 0) {
+        message = 'Selected students are already shortlisted or accepted. No new emails were sent.';
+      } else {
+        message = `${newlyShortlisted} student(s) newly shortlisted and notified. ${alreadyShortlisted} already shortlisted/accepted and skipped.`;
+      }
+
+      return res.json({
+        success: true,
+        message,
+        newlyShortlisted,
+        alreadyShortlisted
+      });
     }
 
-    res.json({ success: true, message: `${regIds.length} registration(s) updated to ${status}.` });
+    // Pending or Rejected: update all selected registrations.
+    const result = await Registration.updateMany(
+      {
+        _id: { $in: regIds },
+        event: event._id
+      },
+      { $set: { status } }
+    );
+
+    res.json({
+      success: true,
+      message: `${result.modifiedCount} registration(s) updated to ${status}.`
+    });
+
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    res.status(500).json({
+      success: false,
+      message: err.message
+    });
   }
 });
+
+
+// Finalize shortlisting for an event
+router.put('/events/:id/registrations/finalize-shortlisting', async (req, res) => {
+  try {
+    const event = await Event.findOne({
+      _id: req.params.id,
+      createdBy: req.user._id
+    });
+
+    if (!event) {
+      return res.status(404).json({
+        success: false,
+        message: 'Event not found'
+      });
+    }
+
+    if (!event.requiresShortlisting) {
+      return res.status(400).json({
+        success: false,
+        message: 'Shortlisting is disabled for this event.'
+      });
+    }
+
+    if (event.shortlistingFinalized) {
+      return res.status(400).json({
+        success: false,
+        message: 'Shortlisting is already finalized.'
+      });
+    }
+
+    const result = await Registration.updateMany(
+      {
+        event: event._id,
+        status: 'Pending'
+      },
+      {
+        $set: { status: 'Not Shortlisted' }
+      }
+    );
+
+    event.shortlistingFinalized = true;
+    await event.save();
+
+    res.json({
+      success: true,
+      message: `Shortlisting finalized. ${result.modifiedCount} pending registration(s) marked as Not Shortlisted.`,
+      updatedCount: result.modifiedCount
+    });
+
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      message: err.message
+    });
+  }
+});
+
+
+// Reopen shortlisting for an event
+router.put('/events/:id/registrations/reopen-shortlisting', async (req, res) => {
+  try {
+    const event = await Event.findOne({
+      _id: req.params.id,
+      createdBy: req.user._id
+    });
+
+    if (!event) {
+      return res.status(404).json({
+        success: false,
+        message: 'Event not found'
+      });
+    }
+
+    if (!event.requiresShortlisting) {
+      return res.status(400).json({
+        success: false,
+        message: 'Shortlisting is disabled for this event.'
+      });
+    }
+
+    if (!event.shortlistingFinalized) {
+      return res.status(400).json({
+        success: false,
+        message: 'Shortlisting has not been finalized.'
+      });
+    }
+
+    const result = await Registration.updateMany(
+      {
+        event: event._id,
+        status: 'Not Shortlisted'
+      },
+      {
+        $set: { status: 'Pending' }
+      }
+    );
+
+    event.shortlistingFinalized = false;
+    await event.save();
+
+    res.json({
+      success: true,
+      message: `Shortlisting reopened. ${result.modifiedCount} registration(s) returned to Pending.`,
+      updatedCount: result.modifiedCount
+    });
+
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      message: err.message
+    });
+  }
+});
+
 
 // ================= STUDENT EVENT LOOKUP =================
 // USN format: 4GW{YY}{BRANCH}{NUMBER}  e.g. 4GW24IS015
